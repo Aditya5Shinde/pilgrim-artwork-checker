@@ -1,0 +1,20 @@
+artwork,error_type,detail
+A01,NONE,No issues detected
+A02,MRP_MISMATCH,Rule 1.3 | Back | Printed Rs 499.00. Expected Rs 449.
+A03,MISSING_NET_QUANTITY,Rule 1.2 | Both panels | Net quantity was not found. Add 30 ml.
+A04,THERAPEUTIC_CLAIM,"Rule 3.1, 3.2 | Front | Remove therapeutic claim “Cures hair fall in 2 weeks”."
+A04,GUARANTEE_CLAIM,"Rule 3.1, 3.3 | Front | Remove absolute claim “100% guaranteed results”."
+A05,MISSING_INGREDIENT,Rule 1.11 | Back | Add Ascorbyl Glucoside at position 3.
+A06,MISSING_BATCH_NUMBER,Rule 1.5 | Back | Could not confirm Batch No. and its value.
+A06,MISSING_EXPIRY,Rule 1.7 | Back | Could not confirm expiry month and year.
+A07,PRODUCT_NAME_SPELLING,"Rule 1.1, 2.2 | Front | Read “10% Niacinamde Face Serum”. Expected “10% Niacinamide Face Serum”."
+A07,HEADING_SPELLING,Rule 2.2 | Back | Change “DIRECTONS” to “DIRECTIONS”.
+A07,INGREDIENT_SPELLING,"Rule 1.11, 2.2 | Back | Change “Niacinamde” to “Niacinamide”."
+A08,NONE,No issues detected
+A09,NET_QUANTITY_MISMATCH,Rule 1.2 | Back | Replace 200 g on both panels with 200 ml.
+A10,MISSING_MANUFACTURER,"Rule 1.8 | Back | Could not confirm manufacturer name, full address and PIN."
+A10,MISSING_LICENCE,Rule 1.9 | Back | Could not confirm manufacturing licence number.
+A10,MISSING_CUSTOMER_CARE,Rule 1.10 | Back | Could not confirm customer care email or phone.
+A11,MRP_TOO_SMALL,Rule 2.1 | Back | MRP is about 4 px high against 13 px for ingredients. Enlarge and verify. Confirm price manually against Rs 649.
+A11,MISSING_TAX_STATEMENT,Rule 1.4 | Back | Add “Inclusive of all taxes” beside the MRP.
+A12,NONE,No issues detected
