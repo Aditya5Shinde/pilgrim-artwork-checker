@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pilgrim · Artwork review</title><link rel="stylesheet" href="/web/style.css">
+<script defer src="/web/app.js"></script></head>
+<body>
+<header><strong>PILGRIM</strong><span>Artwork review</span><div class="spacer"></div>
+<button id="account">Sign in</button><button id="upload" class="mint">＋ Upload artwork</button></header>
+<main>
+<aside><div class="row"><h2>Artworks</h2><span id="total"></span></div>
+<input id="search" placeholder="Search product or ID" type="search" aria-label="Search artworks">
+<select id="filter" aria-label="Filter artwork list"><option>All artworks</option><option>My reviews</option><option>With findings</option><option>Rejected</option><option>Ready to print</option></select>
+<nav id="queue" aria-label="Artworks"></nav></aside>
+<section class="workspace">
+<div class="title"><div><div id="meta"></div><h1 id="name">Loading artwork…</h1></div>
+<div class="actions"><select id="version" aria-label="Select version"></select><button id="revise">New version</button><a class="button" id="csv">↓ CSV</a></div></div>
+<div class="review">
+<section class="proof">
+<div class="toolbar"><span id="size"></span><div class="spacer"></div><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">＋</button></div>
+<div class="desk"><div id="canvas"><img id="art" alt="Front and back panels"><div id="marker" hidden></div></div></div>
+<div class="legend" id="legend"></div>
+</section>
+<section class="panel"><div id="tabs"><button data-tab="checks">Findings</button><button data-tab="review">Review</button><button data-tab="history">History</button></div>
+<div id="detail"></div><div id="next"></div></section>
+</div></section></main>
+<dialog id="modal"><form id="entry"><div class="row"><h2 id="prompt"></h2><button type="button" id="close" aria-label="Close">×</button></div>
+<div id="fields"></div><div id="error" role="alert"></div><button class="primary" id="submit"></button></form></dialog>
+<div hidden id="notice" role="status"></div>
+</body></html>
