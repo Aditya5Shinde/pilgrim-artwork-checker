@@ -1,0 +1,46 @@
+const {JSDOM, VirtualConsole}=require('../local/node_modules/jsdom');
+const fs=require('node:fs'), assert=require('node:assert/strict');
+const errors=[],logs=new VirtualConsole();
+logs.on('jsdomError',e=>errors.push(e.message));
+const doc=new JSDOM(fs.readFileSync('local/ocr-lab/index.html','utf8'),{
+ runScripts:'dangerously',url:'http://127.0.0.1:8764/',virtualConsole:logs
+});
+const w=doc.window, d=w.document, id=s=>d.getElementById(s);
+assert.deepEqual(errors,[]);
+assert.equal(id('list').children.length,32);
+assert.match(id('content').textContent,/499/);
+id('content').querySelector('[data-b]').click();
+assert.equal(id('mark').hidden,false);
+id('fit').click();
+assert.equal(id('mark').hidden,true);
+for(const button of d.querySelectorAll('[data-tab]'))button.click();
+assert.match(id('content').textContent,/P2/);
+id('filter').value='Photo';
+id('filter').dispatchEvent(new w.Event('change'));
+assert.equal(id('list').children.length,16);
+id('list').children[5].click();
+d.querySelector('[data-tab="Review"]').click();
+assert.match(id('content').textContent,/See crimp/);
+d.querySelector('[data-tab="Text"]').click();
+assert.match(id('content').textContent,/Net Qty/);
+id('memo').value='Request crimp photo';
+id('choice').value='Request new image';
+id('save').click();
+id('list').children[0].click();
+id('list').children[5].click();
+assert.equal(id('memo').value,'Request crimp photo');
+let exported,filename;
+w.URL.createObjectURL=blob=>{exported=blob;return 'blob:review'};
+w.HTMLAnchorElement.prototype.click=function(){filename=this.download};
+id('export').click();
+assert.match(filename,/^review-[0-9a-f]{12}\.json$/);
+assert.equal(exported.type,'application/json');
+assert.ok(exported.size>500);
+// jsdom does not implement native modal dialogs.
+if(!id('summary').showModal)id('summary').showModal=function(){this.open=true};
+id('bench').click();
+assert.equal(id('summary').open,true);
+assert.match(id('stats').textContent,/75 \/ 80/);
+assert.deepEqual(errors,[]);
+console.log('Simulated review, filtering, highlights, benchmark, notes and tabs passed');
+w.close();
