@@ -4,6 +4,12 @@ local/
 .git/
 __pycache__/
 tests/
+ocr_lab/
+output/layout-test/
+output/original-ocr/
+output/unseen-ocr/
+output/upload-proofs/
+output/upload-proof-prompts.txt
 test_*.py
 *.sqlite*
 *.key

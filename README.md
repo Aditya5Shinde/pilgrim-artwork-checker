@@ -11,10 +11,12 @@ Tested with Windows and Python 3.13. In PowerShell, run the first two commands o
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app:create_app --factory --host 127.0.0.1 --port 8001
+.\.venv\Scripts\python.exe -m uvicorn app:create_test_app --factory --host 127.0.0.1 --port 8002
 ```
 
-Open http://127.0.0.1:8001. The public preview shows only the supplied files. Select A02 and switch to v1 to see the price correction. The app generates random passwords in `local/reviewers.json` on first start. Select a named account and enter the matching local password. Keep this file private. Demo users should only receive credentials through the reviewer's private access field.
+Open http://127.0.0.1:8002 and use the header menu to switch between Guest preview and the six profiles. Test mode accepts local connections only. Anyone using this test instance can act as any profile. Test decisions are saved to the local review history under the selected profile.
+
+For password testing, run the same command with `app:create_app` on port 8001. This is also the factory used in production. Local passwords are in `local/reviewers.json`. Keep that file private.
 
 Copy `.env.example` to `.env` for a new installation and set `GEMINI_API_KEY` locally to enable optional model calls. With no key, unmatched claims go to human review. The credentials, SQLite file, signing secret and uploads must stay out of Git.
 
@@ -37,7 +39,7 @@ The app uses the original RapidOCR coordinates for proofs and tuned local infere
 ## Walk through the demo
 
 1. Sign in as Designer and upload the original A02 PNG as a new P2 artwork. Copy its new ID. Review its price finding and download the CSV.
-2. Switch accounts using Sign out. Log in as Design lead and approve. As Brand manager reject with a comment about the MRP.
+2. Switch to Design lead and approve. As Brand manager reject with a comment about the MRP.
 3. Sign in as Designer. Select that ID, click New version and choose the corrected A02_v2 PNG. Click Compare versions to see the price at the same position on both packs. Check the original comment under History.
 4. Approve v2 in order as Design lead, Brand manager, Regulatory, Quality and Print vendor. Only the fifth approval produces Ready to print. Sample imports have no simulated decisions.
 

@@ -44,6 +44,12 @@ async function api(url, body) {
 }
 async function refresh(id=selected, version=number) {
   data = await api("/api/workspace");
+  el("account").hidden=!!data.test_profiles;
+  el("test-mode").hidden=el("profile").hidden=!data.test_profiles;
+  if(data.test_profiles) {
+    el("profile").innerHTML='<option value="">Guest preview</option>'+profileOptions();
+    el("profile").value=data.user||"";
+  }
   el("account").textContent = data.user ? data.users[data.user] + " · Sign out" : "Sign in";
   el("filter").options[1].disabled=!data.user;
   if(!data.user && el("filter").selectedIndex===1) el("filter").selectedIndex=0;
@@ -194,7 +200,10 @@ function details() {
   const mine = data.user && item.waiting===data.users[data.user];
   const self = data.user===item.actor;
   let buttons = '<button data-next="review">View review steps</button>';
-  if (!data.user) buttons='<button class="primary" data-next="login">Sign in to review</button>';
+  const nextProfile=data.test_profiles && item.waiting && !mine &&
+    Object.keys(data.users).find(id=>data.users[id]===item.waiting && id!==item.actor);
+  if (nextProfile) buttons=`<button class="primary" data-next="switch" data-profile="${nextProfile}">Switch to ${esc(item.waiting)}</button>`;
+  else if (!data.user) buttons=`<button class="primary" data-next="login">${data.test_profiles?"Choose test profile":"Sign in to review"}</button>`;
   else if (mine) buttons='<button data-next="Rejected">Reject</button>' +
     (self ? "" : '<button class="primary" data-next="Approved">Approve</button>');
   else if (item.status==="Rejected" && number===data.packs[selected].length) buttons='<button data-next="revise">Upload revision</button>';
@@ -249,8 +258,33 @@ function dialog(title,fields,submit,handler) {
     finally {form.classList.remove("scanning");el("processing").hidden=true;el("submit").disabled=false;el("close").disabled=false;el("submit").textContent=submit;}
   };
 }
+function profileOptions() {
+  return Object.entries(data.users).map(([id,label])=>`<option value="${id}">${esc(label)}</option>`).join("");
+}
+async function switchProfile(name) {
+  if(!data.test_profiles || el("profile").disabled)return;
+  el("profile").disabled=true;
+  document.querySelector("main").inert=true;
+  try {
+    if(name)await api("/api/test-profile",{name});
+    else await api("/api/logout",{});
+    await refresh();
+  } finally {
+    el("profile").value=data.user||"";
+    el("profile").disabled=false;
+    document.querySelector("main").inert=false;
+  }
+}
+el("profile").onchange=e=>switchProfile(e.target.value).catch(err=>notice(err.message));
 function login(after) {
-  const opts=Object.entries(data.users).map(([id,label])=>`<option value="${id}">${label} (${id})</option>`).join("");
+  const opts=profileOptions();
+  if(data.test_profiles) {
+    return dialog("Choose a test profile",`<p>Switch profiles without a password during testing. Production will require a password.</p>
+      <label>Profile<select name="name">${opts}</select></label>`,"Continue",async form=>{
+        await switchProfile(form.get("name"));
+        if(after)setTimeout(after,0);
+      });
+  }
   dialog("Reviewer sign-in",`<div class="welcome"><img src="/web/pilgrim.png" width="130" alt="Pilgrim"><p>Beauty secrets <em>from around the world</em></p></div>
     <label>Account<select name="name" autocomplete="username">${opts}</select></label>
     <label>Password<input type="password" name="password" autocomplete="current-password" required></label>`,
@@ -435,6 +469,7 @@ el("detail").onclick=e=>{
 el("next").onclick=e=>{
   const action=e.target.dataset.next;
   if(action==="login")login();
+  else if(action==="switch")switchProfile(e.target.dataset.profile).catch(err=>notice(err.message));
   else if(action==="revise")upload(true);
   else if(action==="review"||action==="history"){tab=action;details();}
   else if(action)decision(action);

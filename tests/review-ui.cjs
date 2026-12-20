@@ -4,6 +4,7 @@ const {JSDOM}=require("jsdom");
 const assert=require("node:assert/strict");
 async function run() {
   const sample=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+  sample.test_profiles=false;
   const dom=new JSDOM(fs.readFileSync("web/index.html","utf8"),{runScripts:"outside-only",url:"http://127.0.0.1"});
   const w=dom.window, doc=w.document;
   const get=s=>doc.querySelector(s);
@@ -27,6 +28,12 @@ async function run() {
       return new Promise(resolve=>{finish=()=>resolve({ok:false,status:422,json:async()=>({detail:"Try again"})});});
     }
     if(p==="/api/login")sample.user=JSON.parse(opts.body).name;
+    if(p==="/api/test-profile"){
+      const payload=JSON.parse(opts.body);
+      assert.deepEqual(Object.keys(payload),["name"]);
+      sample.user=payload.name;
+    }
+    if(p==="/api/logout")sample.user=null;
     return {ok:true,json:async()=>sample};
   };
   w.eval(fs.readFileSync("web/app.js","utf8"));
@@ -60,6 +67,7 @@ async function run() {
   assert(get("#inspection").hidden);
   get("#upload").click();
   assert(get("#modal").open);
+  assert(get("input[type=password]"));
   get("select[name=name]").value="design";
   await get("#entry").onsubmit({preventDefault(){}});
   await new Promise(r=>setTimeout(r,20));
@@ -96,6 +104,22 @@ async function run() {
   get("textarea").value="   ";
   await get("#entry").onsubmit({preventDefault(){}});
   assert(get("#error").textContent.includes("Describe"));
+  get("#close").click();
+  sample.test_profiles=true;
+  await get("#account").onclick();
+  assert(!get("#test-mode").hidden && get("#account").hidden);
+  assert.equal(get("#profile").options.length,7);
+  get("#upload").click();
+  assert(!get("input[type=password]"));
+  get("#close").click();
+  get("#profile").value="designer";
+  await get("#profile").onchange({target:get("#profile")});
+  get('[data-pack="A10"]').click();
+  get('[data-next="switch"]').click();
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(get("#profile").value,"design");
+  assert(get("#csv").href.includes("/A10/"));
+  assert(get('[data-next="Approved"]'));
   console.log("PASS: queue, crops, panels, zoom, compare, history, upload, guideline preview, activation, OCR progress and rejection controls");
   w.close();
 }

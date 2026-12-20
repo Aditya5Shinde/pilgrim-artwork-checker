@@ -28,8 +28,11 @@ WEB = ROOT / "web"
 LIMIT = 4 * 1024 * 1024
 
 
-class Login(BaseModel):
+class Profile(BaseModel):
     name: str
+
+
+class Login(Profile):
     password: str = Field(max_length=150)
 
 
@@ -46,9 +49,16 @@ def private_file(path, value):
     return path.read_text(encoding="utf8")
 
 
-def create_app(folder=None):
+def create_test_app():
+    """Explicit loopback-only entry point for trying the approval workflow."""
+    return create_app(test_profiles=True)
+
+
+def create_app(folder=None, *, test_profiles=False):
     # A folder override keeps tests isolated even when cloud secrets are set.
     hosted = not folder and bool(setting("DATABASE_URL") or os.environ.get("VERCEL"))
+    if hosted and test_profiles:
+        raise RuntimeError("Test profiles are available only in the local test build.")
     if hosted:
         path, secret, credentials = (setting(k) for k in ("DATABASE_URL", "APP_SECRET", "REVIEW_USERS"))
         if not path.startswith(("postgresql://", "postgres://")) or len(secret) < 32 or not credentials:
@@ -61,7 +71,8 @@ def create_app(folder=None):
         credentials = (not folder and setting("REVIEW_USERS")) or private_file(local / "reviewers.json",
             json.dumps({name: secrets.token_urlsafe(16) for name in wf.USERS}, indent=2))
     key = secret.encode()
-    sessions = URLSafeTimedSerializer(key, salt="review-login")
+    cookie = "review_test" if test_profiles else "review"
+    sessions = URLSafeTimedSerializer(key, salt="test-profiles" if test_profiles else "review-login")
     passwords = json.loads(credentials)
     if (set(passwords) != set(wf.USERS) or len(set(passwords.values())) != len(wf.USERS)
             or any(len(pw) < 12 for pw in passwords.values())):
@@ -85,6 +96,12 @@ def create_app(folder=None):
 
     @api.middleware("http")
     async def protect(request: Request, call_next):
+        if test_profiles and (
+            not request.client or request.client.host not in ("127.0.0.1", "::1")
+            or request.url.hostname not in ("127.0.0.1", "localhost", "::1")
+            or "x-forwarded-for" in request.headers or "forwarded" in request.headers
+        ):
+            return JSONResponse({"detail": "Test profiles require a local connection."}, status_code=403)
         if request.method == "POST":
             if request.headers.get("x-review") != "1":
                 return JSONResponse({"detail": "Missing request header."}, status_code=403)
@@ -107,7 +124,7 @@ def create_app(folder=None):
 
     def identity(request: Request):
         try:
-            name = sessions.loads(request.cookies.get("review", ""), max_age=8*3600)
+            name = sessions.loads(request.cookies.get(cookie, ""), max_age=8*3600)
             return name if name in wf.USERS else None
         except BadSignature:
             return None
@@ -141,19 +158,29 @@ def create_app(folder=None):
     def index():
         return FileResponse(WEB / "index.html")
 
-    @api.post("/api/login")
-    def login(body: Login, response: Response, request: Request):
-        if body.name not in passwords or not hmac.compare_digest(
-                passwords[body.name].encode(), body.password.encode()):
-            raise HTTPException(401, "Check your reviewer name and password.")
-        response.set_cookie("review", sessions.dumps(body.name), httponly=True, samesite="strict",
+    def sign_in(name, response, request):
+        response.set_cookie(cookie, sessions.dumps(name), httponly=True, samesite="strict",
                             secure=hosted or request.url.scheme == "https" or setting("SECURE_COOKIE") == "1",
                             max_age=8*3600)
-        return {"name": body.name}
+        return {"name": name}
+
+    if test_profiles:
+        @api.post("/api/test-profile")
+        def switch_profile(body: Profile, response: Response, request: Request):
+            if body.name not in wf.USERS:
+                raise HTTPException(400, "Choose a listed test profile.")
+            return sign_in(body.name, response, request)
+    else:
+        @api.post("/api/login")
+        def login(body: Login, response: Response, request: Request):
+            if body.name not in passwords or not hmac.compare_digest(
+                    passwords[body.name].encode(), body.password.encode()):
+                raise HTTPException(401, "Check your reviewer name and password.")
+            return sign_in(body.name, response, request)
 
     @api.post("/api/logout")
     def logout(response: Response):
-        response.delete_cookie("review")
+        response.delete_cookie(cookie)
         return {"signed_out": True}
 
     @api.get("/api/workspace")
@@ -169,7 +196,8 @@ def create_app(folder=None):
                         uncertain=[r[1] for r in readings[v["digest"]] if float(r[2]) < .8])
         with wf.transaction(path, write=False) as db:
             history = guides.history(db, key)
-        return dict(user=name, users=wf.USERS, steps=wf.STEPS, products=PRODUCTS, packs=packs,
+        return dict(user=name, users=wf.USERS, test_profiles=test_profiles,
+                    steps=wf.STEPS, products=PRODUCTS, packs=packs,
                     guidelines=history if name else history[:1], standard=guides.BASE)
 
     @api.post("/api/guidelines/{operation}")

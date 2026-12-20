@@ -261,3 +261,7 @@ input::file-selector-button{font:600 12px Inter,sans-serif;color:var(--teal);bor
 .welcome em{font:italic 16px Georgia,serif}
 #guide-form .file-grid{margin:16px 0 10px}
 #guide-form .file-grid select{font-size:12px}
+#profile{color:var(--teal);background-color:#f1faf9;border-radius:22px;padding:9px 12px;max-width:190px}
+#test-mode{font-size:12px;text-align:center;color:#245859;background:#e1f5f2;padding:7px 12px;border-bottom:1px solid #c5e8e3}
+#test-mode b{margin-right:7px;color:#005854}
+@media(max-width:620px){#profile{max-width:38vw;font-size:12px;padding:7px 5px}}

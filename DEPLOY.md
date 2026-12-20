@@ -14,7 +14,7 @@ Run `.\.venv\Scripts\python.exe prepare_hosting.py` once unless the files alread
 
 ## 3. Import the repo
 
-In [Vercel New Project](https://vercel.com/new), grant access only to `Aditya5Shinde/pilgrim-artwork-checker` and import the private repository. Use the repository root, FastAPI preset, and Python 3.13. Leave the build and output settings on automatic. The project declares `server:app` in [pyproject.toml](pyproject.toml). Use the pinned `uv.lock` build so the Linux function gets headless OpenCV. Do not override the install command with the Windows requirements file.
+Before importing, verify that the production branch contains the latest portal, including `models/`, `tuned_ocr.py` and `guidelines.py`. The rollback branch predates these features. Import [the repository](https://github.com/Aditya5Shinde/pilgrim-artwork-checker) in [Vercel New Project](https://vercel.com/new). Use the repository root, FastAPI preset, and Python 3.13. Leave the build and output settings on automatic. The project declares `server:app` in [pyproject.toml](pyproject.toml). This entry point requires passwords. The local profile switcher is disabled on Vercel. Use the pinned `uv.lock` build so the Linux function gets headless OpenCV. Do not override the install command with the Windows requirements file.
 
 Configure the following as server-side environment variables in Production. Paste just the value after the first equals sign. Do not add quotes around the JSON object.
 
@@ -23,7 +23,7 @@ Configure the following as server-side environment variables in Production. Past
 | DATABASE_URL | Supabase transaction pooler URI from step 1 |
 | APP_SECRET | First value in local/hosting.env |
 | REVIEW_USERS | Second value in local/hosting.env, all six accounts as one JSON object |
-| GEMINI_API_KEY | Existing private .env file, for ambiguous claim checks |
+| GEMINI_API_KEY | Optional. Omit to send ambiguous claims to human review. |
 
 Use separate database and credentials for previews or leave previews disconnected. A preview must not change production approvals. The hosted app refuses to fall back to temporary SQLite when configuration is missing. Never share `hosting.env`, the signing secret, database URI or Gemini key with reviewers.
 
@@ -37,7 +37,7 @@ Use separate database and credentials for previews or leave previews disconnecte
 
 ## Limits and troubleshooting
 
-- The app accepts PNG or JPEG up to 4 MB to leave room for multipart overhead under [Vercel's default request limit](https://vercel.com/docs/functions/limitations).
-- Local inspection of Linux wheels measured roughly 383 MB before app files and provider build overhead. Verify the actual bundle in the build logs. [Vercel's Python runtime](https://vercel.com/docs/functions/runtimes/python) has a standard 500 MB uncompressed limit.
+- Use PNG, JPEG, WebP, AVIF or JXL up to 4 MB. Keep supporting files below 4 MB combined per submission to allow for multipart overhead under [Vercel's default request limit](https://vercel.com/docs/functions/limitations). For larger sets, activate the master first, then add the checklist and Markdown to a version based on that master. Check large converted images and workspace responses against the response limit too.
+- The updated Linux dependencies, portal assets and three ONNX models measured about 431 MB uncompressed before provider build overhead. Verify the actual bundle in the build logs. [Vercel's Python runtime](https://vercel.com/docs/functions/runtimes/python) has a standard 500 MB uncompressed limit.
 - A startup configuration error requires checking server environment variables and redeploying. If an existing history fails verification, restore the original APP_SECRET and investigate. Do not clear the database.
 - Check the [FastAPI entrypoint documentation](https://vercel.com/docs/frameworks/backend/fastapi) if the host does not discover `server:app`. The local PGlite smoke test does not verify remote authentication, provider networking, SSL certificates or production cold starts.

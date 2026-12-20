@@ -58,6 +58,37 @@ class ReviewTests(unittest.TestCase):
         with patch.dict("os.environ", {"VERCEL": "1", "DATABASE_URL": ""}):
             with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
                 create_app()
+            with self.assertRaisesRegex(RuntimeError, "local test build"):
+                create_app(test_profiles=True)
+
+    def test_profile_switching_is_local_and_separate(self):
+        app = create_app(self.local, test_profiles=True)
+        c = TestClient(app, base_url="http://127.0.0.1:8002", client=("127.0.0.1", 12345),
+                       headers={"x-review": "1"})
+        route = "/api/test-profile"
+        self.assertTrue(c.get("/api/workspace").json()["test_profiles"])
+        self.assertEqual(c.post(route, json={"name": "invalid"}).status_code, 400)
+        self.assertEqual(c.post(route, json={"name": "designer"}).status_code, 200)
+        self.assertEqual(c.post(route, headers={"Host": "other.example"},
+                                json={"name": "design"}).status_code, 403)
+        remote = TestClient(app, base_url="http://127.0.0.1", client=("192.0.2.1", 12345))
+        self.assertEqual(remote.get("/api/workspace").status_code, 403)
+        self.assertEqual(self.client.post(route, json={"name": "designer"}).status_code, 404)
+        self.assertEqual(self.client.post("/api/login", json={"name": "designer"}).status_code, 422)
+        self.client.cookies.set("review", c.cookies["review_test"])
+        self.assertIsNone(self.client.get("/api/workspace").json()["user"])
+        art = next(SAMPLES.glob("A02_v2*")).read_bytes()
+        result = c.post("/api/upload", data={"code": "P2"}, files={"file": ("test.png", art)})
+        pack = result.json()["pack"]
+        endpoint = f"/api/packs/{pack}/1/decision"
+        self.assertEqual(c.post(endpoint, json={"action": "Approved"}).status_code, 409)
+        for role in ("design", "brand", "regulatory", "quality", "vendor"):
+            self.assertEqual(c.post(route, json={"name": role}).json()["name"], role)
+            self.assertEqual(c.post(endpoint, json={"action": "Approved"}).status_code, 200)
+        item = c.get("/api/workspace").json()["packs"][pack][0]
+        self.assertEqual(item["status"], "Ready to print")
+        c.post("/api/logout")
+        self.assertNotIn(pack, c.get("/api/workspace").json()["packs"])
 
     def test_limit_and_private_files(self):
         self.login("designer")
