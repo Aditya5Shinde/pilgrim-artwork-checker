@@ -1,7 +1,6 @@
 """Versioned product catalog and supplemental label checks."""
 import csv
 import hashlib
-import hmac
 import io
 import json
 import re
@@ -22,14 +21,8 @@ ALIASES = {"sku": "product_code", "code": "product_code", "sku_code": "product_c
 
 
 def history(db, key):
-    versions = []
-    previous = "guidelines:"
-    for body, signature in db.execute("SELECT body,signature FROM guidelines ORDER BY id"):
-        if not hmac.compare_digest(signature, wf.sign(key, previous, body)):
-            raise wf.IntegrityError()
-        versions.append(json.loads(body))
-        previous = signature
-    return versions
+    rows = db.execute("SELECT body,signature FROM guidelines ORDER BY id")
+    return wf.verified_history(rows, key, previous="guidelines:")
 
 
 def save(db, key, item):
@@ -140,7 +133,7 @@ def parse_checklist(filename, content):
         raise ValueError("Choose an .xlsx checklist.")
     checks = []
     headers = None
-    for n, row in enumerate(excel_rows(content), 1):
+    for row in excel_rows(content):
         cells = [str(x).strip() if x is not None else "" for x in row]
         if not any(cells):
             continue

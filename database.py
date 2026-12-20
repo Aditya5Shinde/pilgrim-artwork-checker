@@ -13,26 +13,26 @@ class Postgres:
         return self.connection.execute(sql.replace("?", "%s"), params)
 
 
-def postgres_schema(db):
-    db.execute("CREATE SCHEMA IF NOT EXISTS pack_review")
-    db.execute("REVOKE ALL ON SCHEMA pack_review FROM PUBLIC")
-    db.execute("""CREATE TABLE IF NOT EXISTS pack_review.events (
+def postgres_schema(db, schema):
+    db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+    db.execute(f"REVOKE ALL ON SCHEMA {schema} FROM PUBLIC")
+    db.execute(f"""CREATE TABLE IF NOT EXISTS {schema}.events (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         body text NOT NULL, signature text NOT NULL UNIQUE)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS pack_review.images (
+    db.execute(f"""CREATE TABLE IF NOT EXISTS {schema}.images (
         digest text PRIMARY KEY, content bytea NOT NULL)""")
-    db.execute("""CREATE OR REPLACE FUNCTION pack_review.block_edit()
+    db.execute(f"""CREATE OR REPLACE FUNCTION {schema}.block_edit()
         RETURNS trigger LANGUAGE plpgsql AS $fn$
         BEGIN RAISE EXCEPTION 'Review records are permanent'; END;
         $fn$""")
     for table in ("events", "images"):
         db.execute(f"""CREATE OR REPLACE TRIGGER no_edit
-            BEFORE UPDATE OR DELETE OR TRUNCATE ON pack_review.{table}
-            FOR EACH STATEMENT EXECUTE FUNCTION pack_review.block_edit()""")
+            BEFORE UPDATE OR DELETE OR TRUNCATE ON {schema}.{table}
+            FOR EACH STATEMENT EXECUTE FUNCTION {schema}.block_edit()""")
 
 
 @contextmanager
-def transaction(target, *, write=True, initialize=False):
+def transaction(target, *, write=True, initialize=False, demo=False):
     # Only internal code chooses a Path or URL. Never accept one from a request.
     if isinstance(target, Path):
         db = sqlite3.connect(target, timeout=10)
@@ -53,12 +53,14 @@ def transaction(target, *, write=True, initialize=False):
         tls["sslrootcert"] = params.get("sslrootcert") or str(Path(__file__).with_name("supabase-root-2021.crt"))
     # Disable prepared statements for Supabase's transaction pooler.
     with psycopg.connect(target, prepare_threshold=None, connect_timeout=10, **tls) as connection:
+        # Fixed schema names. Password-free sessions cannot query the private review history.
+        schema = "pack_demo" if demo else "pack_review"
         db = Postgres(connection)
         db.execute("SET LOCAL lock_timeout = '12s'")
         if write:
             # Serializes the complete read-check-append across all running instances.
-            db.execute("SELECT pg_advisory_xact_lock(357142110)")
-        if initialize and not db.execute("SELECT to_regclass('pack_review.events')").fetchone()[0]:
-            postgres_schema(db)
-        db.execute("SET LOCAL search_path TO pack_review, pg_catalog")
+            db.execute("SELECT pg_advisory_xact_lock(?)", (357142111 if demo else 357142110,))
+        if initialize and not db.execute("SELECT to_regclass(?)", (f"{schema}.events",)).fetchone()[0]:
+            postgres_schema(db, schema)
+        db.execute(f"SET LOCAL search_path TO {schema}, pg_catalog")
         yield db

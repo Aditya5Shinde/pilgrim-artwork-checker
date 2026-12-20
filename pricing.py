@@ -1,6 +1,5 @@
 """Rule 1.3. This module deliberately knows nothing about image files or OCR."""
 
-import csv
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -8,14 +7,6 @@ from pathlib import Path
 
 
 MASTER = Path(__file__).parent / "data" / "product_master.csv"
-
-
-def load_prices(path: Path = MASTER) -> dict[str, Decimal]:
-    with path.open(encoding="utf-8-sig", newline="") as source:
-        return {
-            row["product_code"]: Decimal(row["mrp_inr"])
-            for row in csv.DictReader(source)
-        }
 
 
 # The currency marker anchors the number. Batch codes and quantities are irrelevant.
@@ -32,7 +23,6 @@ class PriceCheck:
     expected: Decimal
     observed: Decimal | None
     line: int | None
-    rule: str = "1.3"
 
 
 def check_price(lines: list[str], expected: Decimal) -> PriceCheck:

@@ -4,11 +4,9 @@ import io
 import re
 from decimal import Decimal
 from difflib import SequenceMatcher
-from functools import lru_cache
 from statistics import median
-from threading import Lock
 
-import pillow_jxl  # Register JPEG XL with Pillow.
+import pillow_jxl  # noqa: F401 - registers the JPEG XL decoder with Pillow.
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from pricing import MASTER, check_price
@@ -16,7 +14,6 @@ from pricing import MASTER, check_price
 with MASTER.open(encoding="utf-8-sig", newline="") as source:
     PRODUCTS = {p["product_code"]: p for p in csv.DictReader(source)}
 
-OCR_LOCK = Lock()
 QTY = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(ml|kg|g|l)\b", re.I)
 MEDICAL = re.compile(r"\b(cures?|treat|treatment|heal|prevent|disease|medicine|clinically\s*proven)\b", re.I)
 ABSOLUTE = re.compile(r"100\s*%|guaranteed|\bpermanent(?:ly)?\b|instant\s*results|\bmiracle\b", re.I)
@@ -30,12 +27,6 @@ def similarity(a, b):
     return SequenceMatcher(None, norm(a), norm(b)).ratio()
 
 
-@lru_cache(maxsize=1)
-def engine():
-    from rapidocr_onnxruntime import RapidOCR
-    return RapidOCR()
-
-
 def decode(data):
     try:
         image = Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "AVIF", "JXL", "WEBP"))
@@ -45,15 +36,6 @@ def decode(data):
         return ImageOps.exif_transpose(image).convert("RGB")
     except (UnidentifiedImageError, OSError, RuntimeError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("Choose a readable PNG, JPEG, WebP, AVIF or JPEG XL.") from exc
-
-
-def scan(image):
-    import numpy as np
-    with OCR_LOCK:
-        rows, _ = engine()(np.asarray(image)[:, :, ::-1].copy())
-    if not rows:
-        raise ValueError("No text detected. Try a clearer proof.")
-    return rows
 
 
 def ink_height(gray, box):
@@ -92,11 +74,17 @@ def title_for(front, product):
 
 def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
     lines = layout(image, rows)
+    if code is None:
+        front = [line for line in lines if line["panel"] == "Front"]
+        code = max(products, key=lambda key: title_for(front, products[key])[0])
+    findings = proof_findings(lines, products[code], semantic)
+    return dict(code=code, findings=findings, size=list(image.size))
+
+
+def proof_findings(lines, product, semantic=None):
+    """Apply standard checks to the measured proof lines."""
     front = [line for line in lines if line["panel"] == "Front"]
     back = [line for line in lines if line["panel"] == "Back"]
-    if code is None:
-        code = max(products, key=lambda key: title_for(front, products[key])[0])
-    product = products[code]
     findings = []
 
     def flag(kind, rule, detail, line=None, area="Both panels"):
@@ -112,6 +100,16 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
         else:
             flag("PRODUCT_NAME_MISMATCH", "1.1", f"Could not confirm “{expected}” on the front.", area="Front")
 
+    ingredients = ingredient_lines(back, flag)
+    check_ingredients(ingredients, product["ingredients_in_order"].split("; "), flag)
+    reference = median(line["height"] for line in ingredients) if ingredients else 0
+    check_pack_values(lines, product, reference, flag)
+    check_declarations(lines, flag)
+    check_claims(lines, group, product, semantic, flag)
+    return findings
+
+
+def ingredient_lines(back, flag):
     headings = {}
     for label in ("DIRECTIONS", "INGREDIENTS", "CAUTION"):
         hit = next((line for line in back if similarity(line["text"], label) >= .82), None)
@@ -128,37 +126,41 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
             if line in headings.values() or re.match(r"Net|MRP|Batch|Mfg", line["text"], re.I):
                 break
             ingredients.append(line)
-    expected = product["ingredients_in_order"].split("; ")
-    observed = [x.strip(" .") for x in re.split("[,;]", " ".join(l["text"] for l in ingredients)) if x.strip(" .")]
+    return ingredients
+
+
+def check_ingredients(ingredients, expected, flag):
+    observed = [x.strip(" .") for x in re.split("[,;]", " ".join(line["text"] for line in ingredients)) if x.strip(" .")]
     if not observed:
         flag("MISSING_INGREDIENT_LIST", "1.11", "Could not locate the ingredient list.", area="Back")
-    else:
-        anchor = ingredients[0]
-        expected_keys = list(map(norm, expected))
-        observed_keys = list(map(norm, observed))
-        if sorted(expected_keys) == sorted(observed_keys) and expected_keys != observed_keys:
-            flag("INGREDIENT_ORDER", "1.11", "Restore the ingredient order from the product master.", anchor)
-        else:
-            diff = SequenceMatcher(None, expected_keys, observed_keys)
-            for action, i, j, k, end in diff.get_opcodes():
-                if action == "equal":
-                    continue
-                if action == "replace" and j-i == end-k == 1 and similarity(expected[i], observed[k]) >= .78:
-                    hit = next((l for l in ingredients if norm(observed[k]) in norm(l["text"])), anchor)
-                    flag("INGREDIENT_SPELLING", "1.11, 2.2", f"Change “{observed[k]}” to “{expected[i]}”.", hit)
-                    continue
-                for offset in range(i, j):
-                    flag("MISSING_INGREDIENT", "1.11", f"Add {expected[offset]} at position {offset+1}.", anchor)
-                for extra in observed[k:end]:
-                    flag("UNEXPECTED_INGREDIENT", "1.11", f"Verify {extra} against the master.", anchor)
+        return
+    anchor = ingredients[0]
+    expected_keys = list(map(norm, expected))
+    observed_keys = list(map(norm, observed))
+    if sorted(expected_keys) == sorted(observed_keys) and expected_keys != observed_keys:
+        flag("INGREDIENT_ORDER", "1.11", "Restore the ingredient order from the product master.", anchor)
+        return
+    diff = SequenceMatcher(None, expected_keys, observed_keys)
+    for action, i, j, k, end in diff.get_opcodes():
+        if action == "equal":
+            continue
+        if action == "replace" and j-i == end-k == 1 and similarity(expected[i], observed[k]) >= .78:
+            hit = next((line for line in ingredients if norm(observed[k]) in norm(line["text"])), anchor)
+            flag("INGREDIENT_SPELLING", "1.11, 2.2", f"Change “{observed[k]}” to “{expected[i]}”.", hit)
+            continue
+        for offset in range(i, j):
+            flag("MISSING_INGREDIENT", "1.11", f"Add {expected[offset]} at position {offset+1}.", anchor)
+        for extra in observed[k:end]:
+            flag("UNEXPECTED_INGREDIENT", "1.11", f"Verify {extra} against the master.", anchor)
 
-    reference = median(l["height"] for l in ingredients) if ingredients else 0
 
-    def undersized(line, field, name):
+def check_pack_values(lines, product, reference, flag):
+    """Check quantity, price, tax wording and legibility against the ingredient text."""
+    def undersized(line, field, name, advice=""):
         # One pixel tolerance for antialiasing and differing letter shapes.
         if line["height"] + 1 < reference:
             flag(field + "_TOO_SMALL", "2.1",
-                 f"{name} is about {line['height']} px high against {reference:g} px for ingredients. Enlarge and verify.", line)
+                 f"{name} is about {line['height']} px high against {reference:g} px for ingredients. Enlarge and verify.{advice}", line)
             return True
         return False
 
@@ -174,23 +176,21 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
         flag("MISSING_NET_QUANTITY", "1.2", f"Net quantity was not found. Add {target}.")
     for value, group_qty in quantities.items():
         if value != target:
-            where = " on both panels" if len({l["panel"] for l in group_qty}) > 1 else ""
+            where = " on both panels" if len({line["panel"] for line in group_qty}) > 1 else ""
             flag("NET_QUANTITY_MISMATCH", "1.2", f"Replace {value}{where} with {target}.", group_qty[0])
 
     price = check_price([line["text"] for line in lines], Decimal(product["mrp_inr"]))
     mrp = lines[price.line] if price.line is not None else next(
-        (l for l in lines if "mrp" in norm(l["text"])), None)
+        (line for line in lines if "mrp" in norm(line["text"])), None)
     if not mrp:
         # Small print can lose the R in MRP. Never trust the amount in this case.
-        mrp = next((l for l in back if l["height"] < reference * .7 and
-                    re.match(r"m\w?p\D{0,6}\d", l["text"], re.I)), None)
+        mrp = next((line for line in lines if line["panel"] == "Back" and line["height"] < reference * .7 and
+                    re.match(r"m\w?p\D{0,6}\d", line["text"], re.I)), None)
     if mrp:
-        tiny = undersized(mrp, "MRP", "MRP")
-        if tiny:
-            findings[-1]["detail"] += f" Confirm price manually against Rs {price.expected}."
-        nearby = [l for l in lines if l["panel"] == mrp["panel"] and
-                  abs(l["box"][1] - mrp["box"][1]) < 2 * max(mrp["height"], 10)]
-        tax = any(re.search(r"ncl[ui]s[li]veof[a-z]{0,3}t?axes", norm(l["text"])) for l in nearby)
+        tiny = undersized(mrp, "MRP", "MRP", f" Confirm price manually against Rs {price.expected}.")
+        nearby = [line for line in lines if line["panel"] == mrp["panel"] and
+                  abs(line["box"][1] - mrp["box"][1]) < 2 * max(mrp["height"], 10)]
+        tax = any(re.search(r"ncl[ui]s[li]veof[a-z]{0,3}t?axes", norm(line["text"])) for line in nearby)
         if not tax:
             flag("MISSING_TAX_STATEMENT", "1.4", "Add “Inclusive of all taxes” beside the MRP.", mrp)
         if price.status == "MRP_MISMATCH" and not tiny:
@@ -200,7 +200,9 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
     else:
         flag("MISSING_MRP", "1.3", f"No readable MRP. Expected Rs {price.expected}.")
 
-    flat = "\n".join(l["text"] for l in lines)
+
+def check_declarations(lines, flag):
+    flat = "\n".join(line["text"] for line in lines)
     date = r"\s*:?\s*(?:0?[1-9]|1[0-2])[/.-](?:19|20)\d{2}\b"
     required = [
         ("BATCH_NUMBER", "1.5", r"batch\s*no\.?\s*:?\s*[a-z0-9]+", "Batch No. and its value"),
@@ -214,6 +216,8 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
         if not re.search(pattern, flat, re.I):
             flag("MISSING_" + field, rule, f"Could not confirm {name}.", area="Back")
 
+
+def check_claims(lines, title_lines, product, semantic, flag):
     allowed = product["approved_claims"].split("; ")
     known = {norm(c) for c in allowed}
     calls = 0
@@ -228,7 +232,7 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
             flag("GUARANTEE_CLAIM", "3.1, 3.3", f"Remove absolute claim “{text}”.", line)
         elif MEDICAL.search(text) and norm(text) not in known:
             flag("THERAPEUTIC_CLAIM", "3.1, 3.2", f"Remove therapeutic claim “{text}”.", line)
-        elif (line in front and group and line["box"][1] > group[-1]["box"][1]
+        elif (line["panel"] == "Front" and title_lines and line["box"][1] > title_lines[-1]["box"][1]
               and not QTY.search(text) and norm(text) not in known
               and norm(text) != norm(product["variant"]) and len(text) > 3):
             verdict = "REVIEW"
@@ -238,7 +242,6 @@ def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
             if verdict != "EQUIVALENT":
                 kind = "UNAPPROVED_CLAIM" if verdict == "DIFFERENT" else "CLAIM_NEEDS_REVIEW"
                 flag(kind, "3.1", f"Check “{text}” against approved claims.", line)
-    return dict(code=code, findings=findings, size=list(image.size))
 
 
 def report_csv(reports):
@@ -246,7 +249,7 @@ def report_csv(reports):
     writer = csv.writer(out)
     writer.writerow(["artwork", "error_type", "detail"])
     for name, report in reports:
-        prefix = f"Guidelines v{report['guideline_version']} | " if "guideline_version" in report else ""
+        prefix = f"Guidelines v{report['guideline_version']} | "
         for finding in report["findings"]:
             writer.writerow([name, finding["error_type"],
                              prefix + f"Rule {finding['rule']} | {finding['location']} | {finding['detail']}"])

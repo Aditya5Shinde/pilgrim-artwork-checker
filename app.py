@@ -18,14 +18,22 @@ from pydantic import BaseModel, Field
 
 import workflow as wf
 import guidelines as guides
+from tuned_ocr import transcript
 from verification import verify
-from batch import OUTPUT, SAMPLES
 from checker import PRODUCTS, decode, inspect_pack, report_csv
 from claims import assess, setting
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
+SAMPLES = ROOT / "data" / "artworks"
 LIMIT = 4 * 1024 * 1024
+
+
+def read_upload(file: UploadFile):
+    content = file.file.read(LIMIT + 1)
+    if len(content) > LIMIT:
+        raise HTTPException(413, "Maximum file size is 4 MB.")
+    return content
 
 
 class Profile(BaseModel):
@@ -57,8 +65,9 @@ def create_test_app():
 def create_app(folder=None, *, test_profiles=False):
     # A folder override keeps tests isolated even when cloud secrets are set.
     hosted = not folder and bool(setting("DATABASE_URL") or os.environ.get("VERCEL"))
+    hosted_demo = hosted and setting("DEMO_MODE") == "1"
     if hosted and test_profiles:
-        raise RuntimeError("Test profiles are available only in the local test build.")
+        raise RuntimeError("Use DEMO_MODE=1 for hosted profiles.")
     if hosted:
         path, secret, credentials = (setting(k) for k in ("DATABASE_URL", "APP_SECRET", "REVIEW_USERS"))
         if not path.startswith(("postgresql://", "postgres://")) or len(secret) < 32 or not credentials:
@@ -70,18 +79,25 @@ def create_app(folder=None, *, test_profiles=False):
         secret = (not folder and setting("APP_SECRET")) or private_file(local / "signing.key", secrets.token_hex(32))
         credentials = (not folder and setting("REVIEW_USERS")) or private_file(local / "reviewers.json",
             json.dumps({name: secrets.token_urlsafe(16) for name in wf.USERS}, indent=2))
+    test_profiles = test_profiles or hosted_demo
     key = secret.encode()
+    if hosted_demo:
+        key = hmac.digest(key, b"pilgrim-hosted-demo-v1", "sha256")
+
+    def connect(*, write=True, initialize=False):
+        return wf.transaction(path, write=write, initialize=initialize, demo=hosted_demo)
+
     cookie = "review_test" if test_profiles else "review"
     sessions = URLSafeTimedSerializer(key, salt="test-profiles" if test_profiles else "review-login")
     passwords = json.loads(credentials)
     if (set(passwords) != set(wf.USERS) or len(set(passwords.values())) != len(wf.USERS)
             or any(len(pw) < 12 for pw in passwords.values())):
         raise RuntimeError("Configure one strong password per role.")
-    readings = json.loads((OUTPUT / "readings.json").read_text(encoding="utf8"))
+    readings = json.loads((ROOT / "data/readings.json").read_text(encoding="utf8"))
     if not hosted:
         with closing(sqlite3.connect(path)) as db:
             wf.schema(db)
-    with wf.transaction(path, initialize=True) as db:
+    with connect(initialize=True) as db:
         guides.initialize(db, key)
         if not wf.history(db, key):
             for file in sorted(SAMPLES.glob("*.png")):
@@ -96,7 +112,7 @@ def create_app(folder=None, *, test_profiles=False):
 
     @api.middleware("http")
     async def protect(request: Request, call_next):
-        if test_profiles and (
+        if test_profiles and not hosted_demo and (
             not request.client or request.client.host not in ("127.0.0.1", "::1")
             or request.url.hostname not in ("127.0.0.1", "localhost", "::1")
             or "x-forwarded-for" in request.headers or "forwarded" in request.headers
@@ -136,7 +152,7 @@ def create_app(folder=None, *, test_profiles=False):
         return name
 
     def visible(name):
-        with wf.transaction(path, write=False) as db:
+        with connect(write=False) as db:
             events = wf.history(db, key)
         # Public visitors see only the mock files, never reviewer notes or uploads.
         return wf.replay(events if name else [e for e in events if e["actor"] == "Sample import"])
@@ -149,7 +165,7 @@ def create_app(folder=None, *, test_profiles=False):
 
     @api.get("/api/health")
     def health():
-        with wf.transaction(path, write=False) as db:
+        with connect(write=False) as db:
             wf.history(db, key)
             guides.history(db, key)
         return {"ok": True, "storage": "postgres" if hosted else "sqlite"}
@@ -168,7 +184,7 @@ def create_app(folder=None, *, test_profiles=False):
         @api.post("/api/test-profile")
         def switch_profile(body: Profile, response: Response, request: Request):
             if body.name not in wf.USERS:
-                raise HTTPException(400, "Choose a listed test profile.")
+                raise HTTPException(400, "Choose a listed demo profile.")
             return sign_in(body.name, response, request)
     else:
         @api.post("/api/login")
@@ -191,12 +207,11 @@ def create_app(folder=None, *, test_profiles=False):
             for v in versions:
                 report = v["report"]
                 if "ocr" not in report and v["digest"] in readings:
-                    report["ocr"] = dict(layout="Two-panel proof", method="base",
-                        text="\n".join(r[1] for r in readings[v["digest"]]),
-                        uncertain=[r[1] for r in readings[v["digest"]] if float(r[2]) < .8])
-        with wf.transaction(path, write=False) as db:
+                    report["ocr"] = transcript(readings[v["digest"]])
+        with connect(write=False) as db:
             history = guides.history(db, key)
         return dict(user=name, users=wf.USERS, test_profiles=test_profiles,
+                    gemini_enabled=bool(setting("GEMINI_API_KEY")),
                     steps=wf.STEPS, products=PRODUCTS, packs=packs,
                     guidelines=history if name else history[:1], standard=guides.BASE)
 
@@ -207,14 +222,10 @@ def create_app(folder=None, *, test_profiles=False):
                    rules: UploadFile | None = File(None), replace_master: bool = Form(False),
                    replace_rules: bool = Form(False), token: str = Form(""),
                    actor: str = Depends(require_user)):
-        uploads = []
-        for kind, file in (("master", master), ("checklist", checklist), ("rules", rules)):
-            if file and file.filename:
-                content = file.file.read(LIMIT + 1)
-                if len(content) > LIMIT:
-                    raise HTTPException(413, "Maximum file size is 4 MB.")
-                uploads.append((kind, file.filename, content))
-        with wf.transaction(path, write=False) as db:
+        files = (("master", master), ("checklist", checklist), ("rules", rules))
+        uploads = [(kind, file.filename, read_upload(file))
+                   for kind, file in files if file and file.filename]
+        with connect(write=False) as db:
             versions = guides.history(db, key)
         try:
             draft = guides.preview(versions, actor, parent, title, uploads, replace_master, replace_rules)
@@ -227,7 +238,7 @@ def create_app(folder=None, *, test_profiles=False):
             return dict(draft=draft, token=signature)
         if not hmac.compare_digest(token.encode(), signature.encode()):
             raise wf.Conflict("Files or versions changed. Preview again before activating.")
-        with wf.transaction(path) as db:
+        with connect() as db:
             if len(guides.history(db, key)) != len(versions):
                 raise wf.Conflict("A newer version is available. Preview again.")
             return guides.save(db, key, draft)
@@ -235,7 +246,7 @@ def create_app(folder=None, *, test_profiles=False):
     @api.get("/api/packs/{pack}/{number}/image")
     def image(pack: str, number: int, request: Request):
         digest = version(pack, number, identity(request))["digest"]
-        with wf.transaction(path, write=False) as db:
+        with connect(write=False) as db:
             row = db.execute("SELECT content FROM images WHERE digest=?", (digest,)).fetchone()
         if not row or hashlib.sha256(row[0]).hexdigest() != digest:
             raise wf.IntegrityError()
@@ -259,7 +270,7 @@ def create_app(folder=None, *, test_profiles=False):
     def upload(file: UploadFile = File(), code: str = Form(), pack: str = Form(""),
                base: int = Form(0), guideline_version: int | None = Form(None),
                actor: str = Depends(require_user)):
-        with wf.transaction(path, write=False) as db:
+        with connect(write=False) as db:
             versions = guides.history(db, key)
         try:
             guide = guides.select(versions, len(versions) if guideline_version is None else guideline_version)
@@ -269,21 +280,19 @@ def create_app(folder=None, *, test_profiles=False):
             raise HTTPException(400, "Choose a product in this guideline version.")
         if pack and pack not in visible(actor):
             raise HTTPException(404, "Unknown artwork.")
-        data = file.file.read(LIMIT+1)
-        if len(data) > LIMIT:
-            raise HTTPException(413, "Maximum file size is 4 MB.")
+        data = read_upload(file)
         try:
             image = decode(data)
             rows = readings.get(hashlib.sha256(data).hexdigest())
-            result = verify(image, rows, code, guide, assess)
+            result = verify(image, rows, code, guide, assess if setting("GEMINI_API_KEY") else None)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        with wf.transaction(path) as db:
+        with connect() as db:
             return wf.upload(db, key, actor, data, result, pack or None, base)
 
     @api.post("/api/packs/{pack}/{number}/decision")
     def decision(pack: str, number: int, body: Decision, actor: str = Depends(require_user)):
-        with wf.transaction(path) as db:
+        with connect() as db:
             return wf.decide(db, key, pack, number, actor, body.action, body.comment)
 
     return api

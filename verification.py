@@ -2,17 +2,16 @@
 import re
 from decimal import Decimal
 
-from checker import ABSOLUTE, MEDICAL, QTY, inspect_pack, layout, norm
+from checker import ABSOLUTE, MEDICAL, QTY, layout, norm, proof_findings
 from pricing import check_price
 from tuned_ocr import recognize
 
 
 def verify(image, cached, code, guideline, semantic):
-    products = guideline["products"]
-    product = products.get(code)
+    product = guideline["products"].get(code)
     rows, info = recognize(image, cached)
     proof = info["layout"] == "Two-panel proof"
-    lines = layout(image, rows) if not proof or not product or guideline["checks"] else []
+    lines = layout(image, rows)
     findings = []
 
     def flag(kind, rule, detail, line=None):
@@ -21,8 +20,15 @@ def verify(image, cached, code, guideline, semantic):
                              location=line["panel"] if proof and line else location,
                              box=line["box"] if line else None))
 
+    comparisons = []
+
+    def compare(claim, allowed):
+        verdict = semantic(claim, allowed)
+        comparisons.append({"claim": claim, "verdict": verdict})
+        return verdict
+
     if product and proof:
-        findings = inspect_pack(image, rows, code, semantic, products)["findings"]
+        findings = proof_findings(lines, product, compare if semantic else None)
     else:
         if not product:
             flag("NO_PRODUCT_MASTER", "1", "No product selected. Check the product details and claims manually.")
@@ -44,19 +50,29 @@ def verify(image, cached, code, guideline, semantic):
             if ABSOLUTE.search(text) or (MEDICAL.search(text) and norm(text) not in approved):
                 flag("CLAIM_NEEDS_REVIEW", "3", f"Check the claim “{text}”.", line)
 
-    for i, check in enumerate(guideline["checks"], 1):
+    checks = guideline["checks"]
+    if checks:
+        check_phrases(lines, checks, proof, flag)
+    return dict(code=code, product=product, guideline_version=guideline["version"],
+                guideline_title=guideline["title"], findings=findings, size=list(image.size),
+                ocr=info, claim_checks=comparisons)
+
+
+def check_phrases(lines, checks, proof, flag):
+    # Allow line wraps but never match a phrase across the gap between panels.
+    panels = ("Front", "Back") if proof else (None,)
+    texts = [" ".join(line["text"] for line in lines if not panel or line["panel"] == panel)
+             for panel in panels]
+    for i, check in enumerate(checks, 1):
         rule, phrase = f"G{i}", check["text"]
         if check["kind"] == "review":
             flag("MANUAL_REVIEW", rule, phrase)
             continue
         words = r"\s+".join(map(re.escape, phrase.split()))
         pattern = re.compile(r"(?<!\w)" + words + r"(?!\w)", re.I)
-        groups = [[line for line in lines if line["panel"] == side] for side in ("Front", "Back")] if proof else [lines]
-        found = any(pattern.search(" ".join(line["text"] for line in group)) for group in groups)
+        found = any(pattern.search(text) for text in texts)
         if check["kind"] == "require" and not found:
             flag("REQUIRED_TEXT_UNCONFIRMED", rule, f"Could not confirm “{phrase}”. Check manually.")
         if check["kind"] == "forbid" and found:
             hit = next((line for line in lines if pattern.search(line["text"])), None)
             flag("FORBIDDEN_TEXT", rule, f"Found “{phrase}”.", hit)
-    return dict(code=code, product=product, guideline_version=guideline["version"],
-                guideline_title=guideline["title"], findings=findings, size=list(image.size), ocr=info)

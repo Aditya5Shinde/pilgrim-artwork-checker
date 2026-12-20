@@ -47,7 +47,7 @@ async function refresh(id=selected, version=number) {
   el("account").hidden=!!data.test_profiles;
   el("test-mode").hidden=el("profile").hidden=!data.test_profiles;
   if(data.test_profiles) {
-    el("profile").innerHTML='<option value="">Guest preview</option>'+profileOptions();
+    el("profile").innerHTML='<option value="">Guest · Choose profile</option>'+profileOptions();
     el("profile").value=data.user||"";
   }
   el("account").textContent = data.user ? data.users[data.user] + " · Sign out" : "Sign in";
@@ -70,10 +70,9 @@ function choose(id, v) {
   el("csv").href = path()+"/report";
   el("art").src = path()+"/image";
   el("art").alt = nameFor(item)+" version "+number;
-  el("size").textContent = item.report.size.join(" × ")+" px";
   const layout=item.report.ocr?.layout || "Two-panel proof";
   document.querySelector(".switch").hidden=layout!=="Two-panel proof";
-  el("size").textContent=layout+" · "+el("size").textContent;
+  el("size").textContent=layout+" · "+item.report.size.join(" × ")+" px";
   view="both";
   queue();
   details();
@@ -161,49 +160,71 @@ function checks(item) {
     <b>${esc(findingName(f))}</b><span>${esc(f.detail)}</span></button>`).join("") :
     '<h3>No issues detected</h3><p>Check both panels before approving. Small or faint text may be missed.</p>';
   const list=s=>s.split("; ").map(x=>"<li>"+esc(x)+"</li>").join("");
-  const header='<div class="guide-label">'+esc(guideName(item))+'</div>';
+  const comparisons=item.report.claim_checks||[];
+  const labels={EQUIVALENT:"Equivalent to approved wording",DIFFERENT:"Different from approved wording",REVIEW:"Needs manual review"};
+  const review=comparisons.length ? `<details class="claim-checks"><summary>Gemini claim checks (${comparisons.length})</summary>
+    ${comparisons.map(c=>`<p>“${esc(c.claim)}”<br><b>${labels[c.verdict]||labels.REVIEW}</b></p>`).join("")}</details>` : "";
+  const header='<div class="guide-label">'+esc(guideName(item))+'</div>'+review;
   if(!p)return header+rejection+results;
   return header+rejection+results+`<section class="master"><h3>Product master</h3>
     <dl><dt>Net quantity</dt><dd>${esc(p.net_quantity)}</dd><dt>MRP</dt><dd>₹${esc(p.mrp_inr)}</dd></dl>
     <details><summary>Ingredients in order</summary><ol>${list(p.ingredients_in_order)}</ol></details>
     <details><summary>Approved claims</summary><ul>${list(p.approved_claims)}</ul></details></section>`;
 }
+function ocrDetails({report}) {
+  const o=report.ocr;
+  if(!o)return "<p>This earlier upload has no saved transcript.</p>";
+  let method=o.method.startsWith("rec6")?"Dense text":"English label";
+  if(o.method==="base")method="Original geometry";
+  else if(o.recovery==="accepted")method="Curved label retry";
+  return `<h3>${esc(o.layout)}</h3><p class="muted">RapidOCR · ${method}</p>
+      ${o.uncertain.length?`<details class="uncertain"><summary>${o.uncertain.length} low-confidence lines</summary><pre>${esc(o.uncertain.join("\n"))}</pre></details>`:""}
+      <pre class="transcript">${esc(o.text)}</pre>`;
+}
+
+function reviewSteps(item) {
+  const {decisions,waiting}=item;
+  const elapsed=duration(Date.now()/1000-(decisions.at(-1)||item).at);
+  return data.steps.map((step,i)=>{
+    const active=waiting===step;
+    let status=waiting?"Pending":"Closed";
+    if(decisions[i])status=decisionText(decisions[i]);
+    else if(active)status="Waiting · "+elapsed;
+    return `<div class="step ${active?'current':''}"><b>${i+1}. ${step}</b>${status}</div>`;
+  }).join("");
+}
+
+function versionHistory() {
+  return '<h3>Version history</h3>'+[...data.packs[selected]].reverse().map(v=>`
+      <div class="step"><button data-version="${v.version}">v${v.version} · ${v.status}</button>
+      <p>Uploaded by ${esc(v.actor)}</p><p>${esc(guideName(v))}</p><small>${when(v.at)} · ${countText(v.report.findings.length)}</small>
+      ${v.decisions.map(d=>'<p><b>'+d.role+'</b></p>'+decisionText(d)).join("")}
+      <details><summary>File SHA-256</summary><small>${v.digest}</small></details></div>`).join("");
+}
+
+const tabViews={checks,ocr:ocrDetails,review:reviewSteps,history:versionHistory};
+
 function details() {
-  const item=current(), findings=item.report.findings, decisions=item.decisions;
+  const item=current(), findings=item.report.findings;
   document.querySelectorAll("[data-tab]").forEach(b=>{
     b.classList.toggle("active",b.dataset.tab===tab);
     b.setAttribute("aria-pressed",String(b.dataset.tab===tab));
   });
   el("tabs").firstElementChild.innerHTML = `Findings <span class="count">${findings.length}</span>`;
-  const area=el("detail");
-  if (tab==="checks") area.innerHTML=checks(item);
-  else if (tab==="ocr") {
-    const o=item.report.ocr;
-    area.innerHTML=o?`<h3>${esc(o.layout)}</h3><p class="muted">RapidOCR · ${o.method==="base"?"Original geometry":o.recovery==="accepted"?"Curved label retry":o.method.startsWith("rec6")?"Dense text":"English label"}</p>
-      ${o.uncertain.length?`<details class="uncertain"><summary>${o.uncertain.length} low-confidence lines</summary><pre>${esc(o.uncertain.join("\n"))}</pre></details>`:""}
-      <pre class="transcript">${esc(o.text)}</pre>`:"<p>This earlier upload has no saved transcript.</p>";
-  }
-  else if (tab==="review") {
-    area.innerHTML=data.steps.map((s,i)=>{
-      const d=decisions[i], active=item.waiting===s;
-      const elapsed=duration(Date.now()/1000-(decisions.at(-1)||item).at);
-      return `<div class="step ${active?'current':''}"><b>${i+1}. ${s}</b>${d ? decisionText(d) :
-        active ? "Waiting · "+elapsed : item.waiting ? "Pending" : "Closed"}</div>`;
-    }).join("");
-  } else {
-    area.innerHTML='<h3>Version history</h3>'+[...data.packs[selected]].reverse().map(v=>`
-      <div class="step"><button data-version="${v.version}">v${v.version} · ${v.status}</button>
-      <p>Uploaded by ${esc(v.actor)}</p><p>${esc(guideName(v))}</p><small>${when(v.at)} · ${countText(v.report.findings.length)}</small>
-      ${v.decisions.map(d=>'<p><b>'+d.role+'</b></p>'+decisionText(d)).join("")}
-      <details><summary>File SHA-256</summary><small>${v.digest}</small></details></div>`).join("");
-  }
+  el("detail").innerHTML=tabViews[tab](item);
+  reviewActions(item);
+  evidence();
+}
+
+function reviewActions(item) {
+  const {decisions}=item;
   const mine = data.user && item.waiting===data.users[data.user];
   const self = data.user===item.actor;
   let buttons = '<button data-next="review">View review steps</button>';
   const nextProfile=data.test_profiles && item.waiting && !mine &&
     Object.keys(data.users).find(id=>data.users[id]===item.waiting && id!==item.actor);
   if (nextProfile) buttons=`<button class="primary" data-next="switch" data-profile="${nextProfile}">Switch to ${esc(item.waiting)}</button>`;
-  else if (!data.user) buttons=`<button class="primary" data-next="login">${data.test_profiles?"Choose test profile":"Sign in to review"}</button>`;
+  else if (!data.user) buttons=`<button class="primary" data-next="login">${data.test_profiles?"Choose demo profile":"Sign in to review"}</button>`;
   else if (mine) buttons='<button data-next="Rejected">Reject</button>' +
     (self ? "" : '<button class="primary" data-next="Approved">Approve</button>');
   else if (item.status==="Rejected" && number===data.packs[selected].length) buttons='<button data-next="revise">Upload revision</button>';
@@ -213,7 +234,6 @@ function details() {
     <small>${progress.filter(p=>p==="done").length}/${progress.length} approved</small></div>
     <div class="trail" aria-hidden="true">${progress.map(p=>'<i class="'+p+'"></i>').join("")}</div>
     ${mine&&self ? '<p>You cannot approve your own upload.</p>' : ''}<div class="actions">${buttons}</div>`;
-  evidence();
 }
 function compare() {
   const versions=data.packs[selected], index=Math.max(1,number-1);
@@ -231,31 +251,32 @@ function compare() {
   if(source)document.querySelectorAll(".excerpt img").forEach((img,i)=>
     crop(img,pair[i],source.report.findings.find(f=>f.box).box,source.report.size));
 }
-function dialog(title,fields,submit,handler) {
-  const form=el("entry");
+function dialog(title,fields,submit,handler,{scan=false,danger=false}={}) {
+  const form=el("entry"), button=el("submit");
+  function setBusy(busy) {
+    button.disabled=el("close").disabled=busy;
+    button.textContent=busy?"Working…":submit;
+    el("processing").hidden=!(busy&&scan);
+    form.classList.toggle("scanning",busy&&scan);
+  }
   el("prompt").textContent=title;
   el("fields").innerHTML=fields;
   el("error").textContent="";
-  el("submit").textContent=submit;
-  el("submit").className=submit==="Reject"?"danger":"primary";
+  setBusy(false);
+  button.className=danger?"danger":"primary";
   el("modal").showModal();
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(el("submit").disabled)return;
-    el("submit").disabled=true;
-    el("submit").textContent=submit==="Run checks"?"Reading artwork and checking rules…":"Working…";
-    el("close").disabled=true;
-    const processing=submit==="Run checks";
+    if(button.disabled)return;
+    setBusy(true);
     el("error").textContent="";
-    el("processing").hidden=!processing;
-    form.classList.toggle("scanning",processing);
     try {await handler(new FormData(form));el("modal").close();}
     catch(err){
       if(err.status===409||err.status===401&&data.user){
         el("modal").close();notice(err.message);await refresh(selected,null);
       } else el("error").textContent=err.message;
     }
-    finally {form.classList.remove("scanning");el("processing").hidden=true;el("submit").disabled=false;el("close").disabled=false;el("submit").textContent=submit;}
+    finally {setBusy(false);}
   };
 }
 function profileOptions() {
@@ -279,7 +300,7 @@ el("profile").onchange=e=>switchProfile(e.target.value).catch(err=>notice(err.me
 function login(after) {
   const opts=profileOptions();
   if(data.test_profiles) {
-    return dialog("Choose a test profile",`<p>Switch profiles without a password during testing. Production will require a password.</p>
+    return dialog("Choose a demo profile",`<p>Switch profiles without a password during testing. Production will require a password.</p>
       <label>Profile<select name="name">${opts}</select></label>`,"Continue",async form=>{
         await switchProfile(form.get("name"));
         if(after)setTimeout(after,0);
@@ -293,12 +314,13 @@ function login(after) {
       if(after) setTimeout(after,0);
     });
 }
+const guidelineByVersion = version => data.guidelines.find(g=>g.version===Number(version));
 function guideOptions() {
   return [...data.guidelines].reverse().map(g=>
     `<option value="${g.version}">v${g.version} · ${esc(g.title)}${g===data.guidelines.at(-1)?" · Current":""}</option>`).join("");
 }
 function guideSummary(g, preview=false) {
-  const parent=data.guidelines.find(v=>v.version===g.parent);
+  const parent=guidelineByVersion(g.parent);
   const added=new Set(g.added), updated=new Set(g.updated);
   const productKeys=[...added,...updated,...Object.keys(g.products).filter(k=>!added.has(k)&&!updated.has(k))];
   const products=productKeys.map(k=>{
@@ -341,7 +363,7 @@ function library(version,onUse) {
     dialog.scrollTop=0;
   }
   parent.onchange=()=>{
-    const g=data.guidelines.find(v=>v.version===Number(parent.value));
+    const g=guidelineByVersion(parent.value);
     el("based-on").textContent="From v"+g.version;
     el("guide-summary").innerHTML=guideSummary(g);
   };
@@ -361,7 +383,8 @@ function library(version,onUse) {
       else {
         fields.set("token",token);
         const saved=await api("/api/guidelines/activate",fields);
-        data.guidelines=(await api("/api/workspace")).guidelines;
+        if(saved.version===data.guidelines.length+1)data.guidelines.push(saved);
+        else data.guidelines=(await api("/api/workspace")).guidelines;
         dialog.close();
         if(onUse)onUse(saved);
         else notice("Guidelines v"+saved.version+" activated");
@@ -396,7 +419,7 @@ function upload(revision) {
     <label>Guideline version<select name="guideline_version" id="guide-choice">${guideOptions()}</select></label>
     <button type="button" id="add-guide">＋ Add product master, Excel or Markdown rules</button>
     <label>Product<select id="product" name="code" required ${fixed?"disabled":""}></select></label>
-    <p class="muted">For two-panel proofs, put the front on the left. A single view needs manual review. Unmatched claims on proofs may go to Gemini.</p>
+    <p class="muted">For two-panel proofs, put the front on the left. A single view needs manual review. ${data.gemini_enabled?"Gemini compares unmatched front-panel claims with approved wording. Only claim text is sent.":"Unmatched claims need manual review."}</p>
     ${revision?"<p>This restarts review at Design lead.</p>":""}
     ${data.user!=="designer"?'<p class="callout">Your role is an approval step. You cannot approve your own upload. Use the Designer account to complete all five steps.</p>':""}`,"Run checks",async form=>{
       if(revision){form.set("pack",selected);form.set("base",number);if(fixed)form.set("code",product);}
@@ -404,10 +427,10 @@ function upload(revision) {
       tab="checks";el("search").value="";el("filter").selectedIndex=0;
       await refresh(item.pack,item.version);
       notice(item.pack+" v"+item.version+" · "+countText(item.report.findings.length));
-    });
+    },{scan:true});
   const choice=el("guide-choice"), selector=el("product");
   function populate(preferred) {
-    const g=data.guidelines.find(g=>g.version===Number(choice.value));
+    const g=guidelineByVersion(choice.value);
     const previous=preferred||selector.value;
     selector.innerHTML='<option value="">Choose a product</option><option value="_unmatched">No master · Check visible text</option>'+
       Object.entries(g.products).map(([key,p])=>`<option value="${esc(key)}">${esc(key)} · ${esc(p.product_name)}</option>`).join("");
@@ -445,7 +468,7 @@ function decision(action) {
     <label>${reject?"Required corrections":"Comment (optional)"}<textarea name="comment" maxlength="1200" ${reject?"required":""}></textarea></label>`,button,async form=>{
       if(reject&&!form.get("comment").trim())throw new Error("Describe what the designer needs to change.");
       await api(path()+"/decision",{action,comment:form.get("comment")});tab="review";await refresh();notice(outcome);
-    });
+    },{danger:reject});
 }
 el("queue").onclick=e=>{const id=e.target.closest("button")?.dataset.pack;if(id){tab="checks";choose(id);}};
 el("version").onchange=e=>choose(selected,Number(e.target.value));

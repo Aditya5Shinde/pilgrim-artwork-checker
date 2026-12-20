@@ -10,3 +10,7 @@ __pycache__/
 local/
 uploads/
 .vercel/
+
+/output/
+/ocr_lab/
+*.key

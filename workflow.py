@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import json
 import time
-from database import transaction
+from database import transaction as transaction
 
 STEPS = ["Design lead", "Brand manager", "Regulatory", "Quality", "Print vendor"]
 USERS = {"designer": "Designer", "design": STEPS[0], "brand": STEPS[1],
@@ -38,9 +38,14 @@ def sign(key, previous, body):
 
 
 def history(db, key):
+    rows = db.execute("SELECT body,signature FROM events ORDER BY id")
+    return verified_history(rows, key, previous="")
+
+
+def verified_history(rows, key, previous):
+    """Check every link in a signature chain before returning its records."""
     result = []
-    previous = ""
-    for body, signature in db.execute("SELECT body,signature FROM events ORDER BY id"):
+    for body, signature in rows:
         if not hmac.compare_digest(signature, sign(key, previous, body)):
             raise IntegrityError("History integrity check failed.")
         result.append(json.loads(body))
