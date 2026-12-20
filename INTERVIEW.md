@@ -77,3 +77,15 @@ In `inspect_pack`, the `semantic` parameter accepts a function. For a test, pass
 ### How to practise
 
 Make one change at a time on a practice branch. Before typing, name the invariant, show the failing test, change the smallest responsible function, run the complete suite, then show the behaviour in the app. Restart the Python server after server-side code changes. Use a new upload to observe new rules since existing reports are historical records.
+
+## Live review and deployment questions
+
+**How does selecting a finding move the highlight?** Start with [web/app.js](web/app.js). `details` builds the issue list and `evidence` reads an OCR rectangle [left, top, right, bottom]. For the full proof, divide left by the source image width. For the back panel, subtract half the image width first and divide by the half width. This keeps the rectangle aligned under zoom. The crop uses the same source image in a clipped container. It cannot recover detail that was never present.
+
+**How does the price comparison work?** Choose A02 and open Compare versions. The app reuses the first available finding rectangle to display both versions at the same relative coordinates. When the new proof has no errors, it still shows the previous problem area. This technique assumes the layout stayed aligned. The next improvement would let the reviewer pick a different area or register the two layouts explicitly.
+
+**Why two databases?** SQLite is convenient on one laptop. Two cloud instances cannot rely on the same local disk. [database.py](database.py) supplies one transaction interface to both backends. PostgreSQL stores the original image bytes and signed events durably. A transaction-scoped advisory lock protects the single event chain, including the read of the previous signature. A lock for only one product would leave concurrent updates to the global signature chain unprotected.
+
+**Why does a deployment fail if secrets are missing?** Generating a new signing key on every startup would invalidate previous events. Falling back to a new local database would make old approvals disappear. The app refuses cloud startup until it has a database URL, signing secret and distinct reviewer credentials. `/api/health` verifies the chain and reports the storage mode without revealing passwords.
+
+**Practise a UI change.** Add a filter for artwork waiting on Quality. Create an option in the filter select in [web/index.html](web/index.html), then add a branch in `queue` comparing `v.waiting` with the role name. Verify the list before and after Quality approves. A queue filter affects presentation only. It must never grant permission to approve.

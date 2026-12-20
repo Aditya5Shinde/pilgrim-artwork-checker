@@ -22,7 +22,7 @@ from claims import assess, setting
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
-LIMIT = 6 * 1024 * 1024
+LIMIT = 4 * 1024 * 1024
 
 
 class Login(BaseModel):
@@ -44,21 +44,30 @@ def private_file(path, value):
 
 
 def create_app(folder=None):
-    local = Path(folder or os.environ.get("APP_DATA", ROOT / "local"))
-    local.mkdir(parents=True, exist_ok=True)
-    path = local / "review.sqlite3"
-    secret = setting("APP_SECRET") or private_file(local / "signing.key", secrets.token_hex(32))
+    # A folder override keeps tests isolated even when cloud secrets are set.
+    hosted = not folder and bool(setting("DATABASE_URL") or os.environ.get("VERCEL"))
+    if hosted:
+        path, secret, credentials = (setting(k) for k in ("DATABASE_URL", "APP_SECRET", "REVIEW_USERS"))
+        if not path.startswith(("postgresql://", "postgres://")) or len(secret) < 32 or not credentials:
+            raise RuntimeError("Set DATABASE_URL, APP_SECRET and REVIEW_USERS before hosting.")
+    else:
+        local = Path(folder or os.environ.get("APP_DATA", ROOT / "local"))
+        local.mkdir(parents=True, exist_ok=True)
+        path = local / "review.sqlite3"
+        secret = (not folder and setting("APP_SECRET")) or private_file(local / "signing.key", secrets.token_hex(32))
+        credentials = (not folder and setting("REVIEW_USERS")) or private_file(local / "reviewers.json",
+            json.dumps({name: secrets.token_urlsafe(16) for name in wf.USERS}, indent=2))
     key = secret.encode()
     sessions = URLSafeTimedSerializer(key, salt="review-login")
-    credentials = setting("REVIEW_USERS") or private_file(local / "reviewers.json",
-        json.dumps({name: secrets.token_urlsafe(16) for name in wf.USERS}, indent=2))
     passwords = json.loads(credentials)
-    if set(passwords) != set(wf.USERS) or any(len(pw) < 12 for pw in passwords.values()):
+    if (set(passwords) != set(wf.USERS) or len(set(passwords.values())) != len(wf.USERS)
+            or any(len(pw) < 12 for pw in passwords.values())):
         raise RuntimeError("Configure one strong password per role.")
     readings = json.loads((OUTPUT / "readings.json").read_text(encoding="utf8"))
-    with closing(sqlite3.connect(path)) as db:
-        wf.schema(db)
-    with wf.transaction(path) as db:
+    if not hosted:
+        with closing(sqlite3.connect(path)) as db:
+            wf.schema(db)
+    with wf.transaction(path, initialize=True) as db:
         if not wf.history(db, key):
             for file in sorted(SAMPLES.glob("*.png")):
                 data = file.read_bytes()
@@ -76,7 +85,7 @@ def create_app(folder=None):
             if request.headers.get("x-review") != "1":
                 return JSONResponse({"detail": "Missing request header."}, status_code=403)
             if int(request.headers.get("content-length") or 0) > LIMIT + 65536:
-                return JSONResponse({"detail": "Maximum file size is 6 MB."}, status_code=413)
+                return JSONResponse({"detail": "Maximum file size is 4 MB."}, status_code=413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -105,7 +114,7 @@ def create_app(folder=None):
         return name
 
     def visible(name):
-        with closing(sqlite3.connect(path)) as db:
+        with wf.transaction(path, write=False) as db:
             events = wf.history(db, key)
         # Public visitors see only the mock files, never reviewer notes or uploads.
         return wf.replay(events if name else [e for e in events if e["actor"] == "Sample import"])
@@ -115,6 +124,12 @@ def create_app(folder=None):
         if not 1 <= number <= len(versions):
             raise HTTPException(404, "Unknown version.")
         return versions[number-1]
+
+    @api.get("/api/health")
+    def health():
+        with wf.transaction(path, write=False) as db:
+            wf.history(db, key)
+        return {"ok": True, "storage": "postgres" if hosted else "sqlite"}
 
     @api.get("/")
     def index():
@@ -126,7 +141,7 @@ def create_app(folder=None):
                 passwords[body.name].encode(), body.password.encode()):
             raise HTTPException(401, "Check your reviewer name and password.")
         response.set_cookie("review", sessions.dumps(body.name), httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https" or setting("SECURE_COOKIE") == "1",
+                            secure=hosted or request.url.scheme == "https" or setting("SECURE_COOKIE") == "1",
                             max_age=8*3600)
         return {"name": body.name}
 
@@ -143,7 +158,7 @@ def create_app(folder=None):
     @api.get("/api/packs/{pack}/{number}/image")
     def image(pack: str, number: int, request: Request):
         digest = version(pack, number, identity(request))["digest"]
-        with closing(sqlite3.connect(path)) as db:
+        with wf.transaction(path, write=False) as db:
             row = db.execute("SELECT content FROM images WHERE digest=?", (digest,)).fetchone()
         if not row or hashlib.sha256(row[0]).hexdigest() != digest:
             raise wf.IntegrityError()
@@ -165,7 +180,7 @@ def create_app(folder=None):
             raise HTTPException(404, "Unknown artwork.")
         data = file.file.read(LIMIT+1)
         if len(data) > LIMIT:
-            raise HTTPException(413, "Maximum file size is 6 MB.")
+            raise HTTPException(413, "Maximum file size is 4 MB.")
         try:
             image = decode(data)
             rows = readings.get(hashlib.sha256(data).hexdigest()) or scan(image)

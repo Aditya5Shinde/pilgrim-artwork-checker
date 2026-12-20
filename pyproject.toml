@@ -1,0 +1,24 @@
+[project]
+name = "pilgrim-artwork-checker"
+version = "0.2.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
+    "httpx==0.29.0",
+    "itsdangerous==2.2.0",
+    "python-multipart==0.0.37",
+    "psycopg[binary]==3.3.10",
+    "rapidocr-onnxruntime==1.2.3",
+    "onnxruntime==1.32.0",
+    "opencv-python-headless==5.1.0.95",
+    "numpy==2.5.5",
+    "pillow==13.0.0",
+]
+
+[tool.uv]
+# RapidOCR needs the cv2 module. The headless wheel avoids GUI libraries on Linux.
+override-dependencies = ["opencv-python ; python_version < '3.0'"]
+
+[tool.vercel]
+entrypoint = "server:app"

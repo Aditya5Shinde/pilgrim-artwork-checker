@@ -1,0 +1,12 @@
+local/
+.env*
+.venv/
+.git/
+__pycache__/
+tests/
+test_*.py
+*.sqlite*
+*.key
+uploads/
+*.db
+requirements.txt

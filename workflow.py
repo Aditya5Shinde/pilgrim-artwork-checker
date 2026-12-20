@@ -2,9 +2,8 @@
 import hashlib
 import hmac
 import json
-import sqlite3
 import time
-from contextlib import contextmanager
+from database import transaction
 
 STEPS = ["Design lead", "Brand manager", "Regulatory", "Quality", "Print vendor"]
 USERS = {"designer": "Designer", "design": STEPS[0], "brand": STEPS[1],
@@ -78,18 +77,6 @@ def replay(events):
     return packs
 
 
-@contextmanager
-def transaction(path):
-    db = sqlite3.connect(path, timeout=10)
-    try:
-        with db:
-            # Serialize the read/check/append sequence, including across worker processes.
-            db.execute("BEGIN IMMEDIATE")
-            yield db
-    finally:
-        db.close()
-
-
 def upload(db, key, actor, data, report, pack=None, base=0):
     packs = replay(history(db, key))
     if pack is None:
@@ -100,7 +87,7 @@ def upload(db, key, actor, data, report, pack=None, base=0):
     if versions and versions[-1]["report"]["code"] != report["code"]:
         raise Conflict("A revision must use the same product.")
     digest = hashlib.sha256(data).hexdigest()
-    db.execute("INSERT OR IGNORE INTO images VALUES (?,?)", (digest, data))
+    db.execute("INSERT INTO images VALUES (?,?) ON CONFLICT(digest) DO NOTHING", (digest, data))
     event = dict(pack=pack, version=base + 1, actor=actor, action="Uploaded",
                  at=time.time(), digest=digest, report=report)
     append(db, key, event)

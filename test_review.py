@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -51,6 +52,20 @@ class ReviewTests(unittest.TestCase):
         for key in packs:
             self.assertEqual([r["error_type"] for r in rows if r["artwork"] == key],
                              [f["error_type"] for f in packs[key][0]["report"]["findings"]] or ["NONE"])
+
+    def test_storage_mode_and_fail_closed_deployment(self):
+        self.assertEqual(self.client.get("/api/health").json(), {"ok": True, "storage": "sqlite"})
+        with patch.dict("os.environ", {"VERCEL": "1", "DATABASE_URL": ""}):
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
+                create_app()
+
+    def test_limit_and_private_files(self):
+        self.login("designer")
+        r = self.client.post("/api/upload", data={"code":"P2"},
+                             files={"file":("large.png", b"0" * (4 * 1024 * 1024 + 1))})
+        self.assertEqual(r.status_code, 413)
+        for filename in ["/.env", "/local/hosting.env", "/local/hosted-reviewers.json"]:
+            self.assertEqual(self.client.get(filename).status_code, 404)
 
     def test_workflow(self):
         self.assertEqual(self.upload().status_code, 401)
