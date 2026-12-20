@@ -1,29 +1,89 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pilgrim · Artwork review</title><link rel="stylesheet" href="/web/style.css">
-<script defer src="/web/app.js"></script></head>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pilgrim · Artwork review</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script defer src="/web/app.js"></script>
+</head>
 <body>
-<header><strong>PILGRIM</strong><span>Artwork review</span><div class="spacer"></div>
-<button id="account">Sign in</button><button id="upload" class="mint">＋ Upload artwork</button></header>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+    <path fill="#5142BD" d="M1 8 14 1v23L1 31z"/><path fill="#9986FF" d="M17 1 30 8v23l-13-7z"/>
+    <path fill="#fff" d="m5 11 6-3v4l-6 3zm0 7 6-3v2l-6 3z"/>
+  </svg>PILGRIM</div>
+  <span class="brand-page">Artwork review</span>
+  <div class="spacer"></div>
+  <button id="account" class="plain">Sign in</button>
+  <button id="upload" class="primary">＋ Upload artwork</button>
+</header>
 <main>
-<aside><div class="row"><h2>Artworks</h2><span id="total"></span></div>
-<input id="search" placeholder="Search product or ID" type="search" aria-label="Search artworks">
-<select id="filter" aria-label="Filter artwork list"><option>All artworks</option><option>My reviews</option><option>With findings</option><option>Rejected</option><option>Ready to print</option></select>
-<nav id="queue" aria-label="Artworks"></nav></aside>
-<section class="workspace">
-<div class="title"><div><div id="meta"></div><h1 id="name">Loading artwork…</h1></div>
-<div class="actions"><select id="version" aria-label="Select version"></select><button id="revise">New version</button><a class="button" id="csv">↓ CSV</a></div></div>
-<div class="review">
-<section class="proof">
-<div class="toolbar"><span id="size"></span><div class="spacer"></div><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">＋</button></div>
-<div class="desk"><div id="canvas"><img id="art" alt="Front and back panels"><div id="marker" hidden></div></div></div>
-<div class="legend" id="legend"></div>
-</section>
-<section class="panel"><div id="tabs"><button data-tab="checks">Findings</button><button data-tab="review">Review</button><button data-tab="history">History</button></div>
-<div id="detail"></div><div id="next"></div></section>
-</div></section></main>
-<dialog id="modal"><form id="entry"><div class="row"><h2 id="prompt"></h2><button type="button" id="close" aria-label="Close">×</button></div>
-<div id="fields"></div><div id="error" role="alert"></div><button class="primary" id="submit"></button></form></dialog>
+  <aside>
+    <div class="row"><h2>Review queue</h2><span id="total"></span></div>
+    <div class="tools">
+      <label class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="search" placeholder="Search product or ID" type="search" aria-label="Search artworks">
+      </label>
+      <select id="filter" aria-label="Filter artwork list"><option>All artworks</option><option>My reviews</option><option>With findings</option><option>Rejected</option><option>Ready to print</option></select>
+    </div>
+    <nav id="queue" aria-label="Artworks"></nav>
+  </aside>
+  <section class="workspace">
+    <div class="title">
+      <div><div id="meta"></div><h1 id="name">Loading artwork…</h1></div>
+      <div class="actions">
+        <select id="version" aria-label="Select version"></select>
+        <button id="compare" hidden>Compare versions</button>
+        <button id="revise" hidden>New version</button>
+        <a class="button" id="csv" title="Download this version’s check report">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          Export CSV
+        </a>
+      </div>
+    </div>
+    <div class="review">
+      <section class="proof" aria-label="Proof viewer">
+        <div class="toolbar">
+          <div class="switch" aria-label="Visible panels">
+            <button data-view="both" aria-pressed="true">Full pack</button><button data-view="front">Front</button><button data-view="back">Back</button>
+          </div>
+          <div class="spacer"></div>
+          <button id="minus" aria-label="Zoom out">−</button><button id="fit" title="Fit artwork" aria-label="Fit artwork">Fit</button><button id="plus" aria-label="Zoom in">+</button>
+          <button id="expand" aria-label="Expand proof" title="Expand proof">
+            <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg>
+          </button>
+        </div>
+        <div class="desk" tabindex="0" aria-label="Artwork, use the arrow keys to pan when zoomed">
+          <div id="canvas"><img id="art" alt="Front and back panels" draggable="false"><div id="marker" hidden></div></div>
+        </div>
+        <div id="inspection" hidden>
+          <div class="row"><b id="crop-title">Selected text</b><small id="crop-meta"></small></div>
+          <div id="crop"><img id="crop-image" alt="Magnified area of the selected finding"></div>
+        </div>
+        <div class="legend"><span id="legend"></span><span id="size"></span></div>
+      </section>
+      <section class="panel" aria-label="Review details">
+        <div id="tabs"><button data-tab="checks">Findings</button><button data-tab="review">Review</button><button data-tab="history">History</button></div>
+        <div id="detail"></div>
+        <div id="next"></div>
+      </section>
+    </div>
+  </section>
+</main>
+<dialog id="modal" aria-labelledby="prompt">
+  <form id="entry">
+    <div class="row"><h2 id="prompt"></h2><button type="button" id="close" class="plain" aria-label="Close">×</button></div>
+    <div id="fields"></div>
+    <div id="error" role="alert"></div>
+    <button class="primary" id="submit"></button>
+  </form>
+</dialog>
+<dialog id="comparison" aria-labelledby="compare-title">
+  <div class="row"><h2 id="compare-title">Compare versions</h2><button id="close-compare" class="plain" aria-label="Close comparison">×</button></div>
+  <div id="compare-body"></div>
+</dialog>
 <div hidden id="notice" role="status"></div>
-</body></html>
+</body>
+</html>

@@ -7,14 +7,18 @@ function duration(seconds) {
   if (seconds < 3600) return Math.floor(seconds / 60) + " min";
   return Math.floor(seconds / 3600) + "h " + Math.floor(seconds % 3600 / 60) + "m";
 }
-let data, selected = "A04", number, tab = "checks", focusIndex = 0, zoom = 100;
+let data, selected = "A04", number, tab = "checks", focusIndex = 0, zoom = 100, view = "both";
 const current = () => data.packs[selected][number-1];
-const path = () => "/api/packs/" + selected + "/" + number;
+const path = (v=current()) => "/api/packs/" + v.pack + "/" + v.version;
 const nameFor = v => data.products[v.report.code].product_name;
+const findingName = f => f.error_type.split("_").map(w=>w==="MRP" ? w : w.toLowerCase()).join(" ").replace(/^./, c=>c.toUpperCase());
+const countText = n => n===0 ? "No findings" : n+" finding"+(n===1?"":"s");
+let noticeTimer;
 function notice(message) {
+  clearTimeout(noticeTimer);
   el("notice").textContent = message;
   el("notice").hidden = false;
-  setTimeout(()=>el("notice").hidden=true, 5500);
+  noticeTimer=setTimeout(()=>el("notice").hidden=true, 5500);
 }
 async function api(url, body) {
   const options = {};
@@ -30,13 +34,17 @@ async function api(url, body) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const detail = (await response.json().catch(()=>({}))).detail;
-    throw new Error(typeof detail === "string" ? detail : "Could not complete the request. Refresh and try again.");
+    const error = new Error(typeof detail === "string" ? detail : "Could not complete the request. Refresh and try again.");
+    error.status=response.status;
+    throw error;
   }
   return response.json();
 }
 async function refresh(id=selected, version=number) {
   data = await api("/api/workspace");
   el("account").textContent = data.user ? data.users[data.user] + " · Sign out" : "Sign in";
+  el("filter").options[1].disabled=!data.user;
+  if(!data.user && el("filter").selectedIndex===1) el("filter").selectedIndex=0;
   choose(data.packs[id] ? id : "A04", version);
 }
 function choose(id, v) {
@@ -45,21 +53,24 @@ function choose(id, v) {
   number = versions[v-1] ? v : versions.length;
   focusIndex = 0;
   const item = current();
-  el("version").innerHTML = versions.map(x=>`<option value="${x.version}">v${x.version}</option>`).join("");
+  el("version").innerHTML = versions.map(x=>`<option value="${x.version}">Version ${x.version}</option>`).join("");
   el("version").value = number;
-  el("meta").innerHTML = `${id} · ${item.report.code} <span class="pill">${item.status}</span> ${data.user ? "" : "Sample preview"}`;
+  el("meta").innerHTML = `${id} · ${item.report.code} <span class="pill ${item.status.split(" ")[0].toLowerCase()}">${item.status}</span> ${data.user ? "" : "Sample preview"}`;
   el("name").textContent = nameFor(item);
-  el("revise").hidden = number !== versions.length;
+  el("revise").hidden = number !== versions.length || !data.user;
+  el("compare").hidden = versions.length<2;
   el("csv").href = path()+"/report";
   el("art").src = path()+"/image";
-  el("size").textContent = "Front + back · "+item.report.size.join(" × ")+" px";
-  scale(100);
+  el("art").alt = nameFor(item)+" version "+number;
+  el("size").textContent = item.report.size.join(" × ")+" px";
+  view="both";
   queue();
   details();
+  scale(100);
 }
 function queue() {
-  const q = el("search").value.toLowerCase(), filter=el("filter").value;
-  let entries = Object.entries(data.packs).map(([k,versions])=>versions.at(-1));
+  const q = el("search").value.trim().toLowerCase(), filter=el("filter").value;
+  let entries = Object.values(data.packs).map(versions=>versions.at(-1));
   entries.sort((a,b)=>Number(b.pack.startsWith("P-"))-Number(a.pack.startsWith("P-")) ||
       (a.pack.startsWith("P-") ? b.at-a.at : a.pack.localeCompare(b.pack)));
   entries = entries.filter(v=>{
@@ -69,41 +80,91 @@ function queue() {
     return filter==="All artworks" || v.status===filter;
   });
   el("total").textContent = entries.length;
-  el("queue").innerHTML = entries.map(v=>`<button data-pack="${v.pack}" class="${v.pack===selected?'active':''}">
-    ${esc(nameFor(v))}<small>${v.pack} · v${v.version} · ${v.waiting || v.status}</small></button>`).join("") ||
-    '<p class="muted">No matching artworks.</p>';
+  el("queue").innerHTML = entries.map(v=>{
+    const n=v.report.findings.length;
+    return `<button data-pack="${v.pack}" class="${v.pack===selected?'active':''}" aria-current="${v.pack===selected}">
+      <span class="thumb"><img alt="" loading="lazy" src="${path(v)}/image"></span>
+      <span>${esc(nameFor(v))}<small>${v.pack} · v${v.version} <em class="${n?'':'clean'}">${countText(n)}</em></small>
+      ${data.user?'<small>'+esc(v.waiting || v.status)+'</small>':''}</span></button>`;
+  }).join("") || '<p class="muted">No matching artworks. Try another filter.</p>';
+}
+
+// Position the original image inside the crop. This preserves fine print at native resolution.
+function crop(img, version, box, originalSize) {
+  const [w,h]=originalSize, [x,y,r,b]=box;
+  const frame=img.parentElement, width=frame.clientWidth, height=frame.clientHeight;
+  const factor=Math.min(8, (width-20)/Math.max(1,r-x), (height-14)/Math.max(1,b-y));
+  const src=path(version)+"/image";
+  if(img.getAttribute("src")!==src)img.src=src;
+  Object.assign(img.style,{width:w*factor+"px",height:h*factor+"px",
+    left:width/2-(x+r)/2*factor+"px",top:height/2-(y+b)/2*factor+"px"});
 }
 function evidence() {
   const item = current(), finding = item.report.findings[focusIndex];
   const marker = el("marker");
-  marker.hidden = !finding?.box;
-  el("legend").textContent = !finding ? "No automated findings. Human approval is still required." :
-    finding.box ? "Highlighted on the "+finding.location.toLowerCase()+" panel · Rule "+finding.rule :
-    finding.location+" · Missing text has no exact position.";
-  if (finding?.box) {
+  const show = finding?.box && (view==="both" || finding.location.toLowerCase()===view);
+  marker.hidden = !show;
+  el("inspection").hidden = !show;
+  el("legend").textContent = !finding ? "No findings · Check both panels before approval." :
+    !finding.box ? finding.location+" · No matching text located." :
+    show ? "Selected area · "+finding.location+" panel" : "Finding on the "+finding.location.toLowerCase()+" panel";
+  if (show) {
     const [w,h] = item.report.size, [x,y,r,b] = finding.box;
-    Object.assign(marker.style, {left:100*x/w+"%",top:100*y/h+"%",width:100*(r-x)/w+"%",height:100*(b-y)/h+"%"});
+    const panelWidth=view==="both"?w:w/2;
+    Object.assign(marker.style, {left:100*(x-(view==="back"?w/2:0))/panelWidth+"%",top:100*y/h+"%",
+        width:100*(r-x)/panelWidth+"%",height:100*(b-y)/h+"%"});
+    el("crop-title").textContent="Selected text · "+(focusIndex+1)+" of "+item.report.findings.length;
+    el("crop-meta").textContent="Rule "+finding.rule;
+    crop(el("crop-image"),item,finding.box,item.report.size);
+  }
+}
+function scale(n) {
+  zoom=Math.min(500,Math.max(100,n));
+  const canvas=el("canvas"), desk=canvas.parentElement;
+  const [w,h]=current().report.size;
+  const style=getComputedStyle(desk);
+  const width=desk.clientWidth-2*parseFloat(style.paddingLeft||0);
+  const height=desk.clientHeight-2*parseFloat(style.paddingTop||0);
+  const fit=Math.min(width,height*w/h/(view==="both"?1:2));
+  canvas.dataset.panel=view;
+  canvas.style.width=fit>0 ? fit*zoom/100+"px" : "100%";
+  el("fit").textContent=zoom===100 ? "Fit" : zoom+"%";
+  el("minus").disabled=zoom===100;
+  el("plus").disabled=zoom===500;
+  document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.view===view)));
+  if(zoom===100) desk.scrollTo(0,0);
+  else if(!el("marker").hidden) {
+    const rect=el("marker").getBoundingClientRect(), bounds=desk.getBoundingClientRect();
+    desk.scrollBy(rect.left-bounds.left+(rect.width-bounds.width)/2, rect.top-bounds.top+(rect.height-bounds.height)/2);
   }
 }
 function decisionText(d) {
   return `<p>${d.action} by ${esc(d.actor)}</p><small>${when(d.at)} · ${duration(d.seconds)}</small>${d.comment ? '<p>'+esc(d.comment)+'</p>' : ''}`;
 }
+function checks(item) {
+  const findings=item.report.findings, p=data.products[item.report.code], last=item.decisions.at(-1);
+  const rejection=last?.action==="Rejected" ? `<div class="callout"><b>Returned by ${last.role}</b><p>${esc(last.comment)}</p></div>` : "";
+  const results=findings.length ? findings.map((f,i)=>`
+    <button class="issue ${i===focusIndex?'active':''}" data-issue="${i}" aria-pressed="${i===focusIndex}">
+    <small><i>${i+1}</i>Rule ${f.rule} · ${f.location}</small>
+    <b>${esc(findingName(f))}</b><span>${esc(f.detail)}</span></button>`).join("") :
+    '<h3>No issues detected</h3><p>Check both panels before approving. Small or faint text may be missed.</p>';
+  const list=s=>s.split("; ").map(x=>"<li>"+esc(x)+"</li>").join("");
+  return rejection+results+`<section class="master"><h3>Product master</h3>
+    <dl><dt>Net quantity</dt><dd>${p.net_quantity}</dd><dt>MRP</dt><dd>₹${p.mrp_inr}</dd></dl>
+    <details><summary>Ingredients in order</summary><ol>${list(p.ingredients_in_order)}</ol></details>
+    <details><summary>Approved claims</summary><ul>${list(p.approved_claims)}</ul></details></section>`;
+}
 function details() {
   const item=current(), findings=item.report.findings, decisions=item.decisions;
-  document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
-  el("tabs").firstElementChild.textContent = "Findings ("+findings.length+")";
+  document.querySelectorAll("[data-tab]").forEach(b=>{
+    b.classList.toggle("active",b.dataset.tab===tab);
+    b.setAttribute("aria-pressed",String(b.dataset.tab===tab));
+  });
+  el("tabs").firstElementChild.innerHTML = `Findings <span class="count">${findings.length}</span>`;
   const area=el("detail");
-  if (tab==="checks") {
-    area.innerHTML = findings.length ? '<h3>Check the marked copy</h3>'+findings.map((f,i)=>`
-      <button class="issue ${i===focusIndex?'active':''}" data-issue="${i}">
-      <small>Rule ${f.rule} · ${f.location}</small>
-      <b>${f.error_type.split("_").map(w=>w==="MRP" ? w : w.toLowerCase()).join(" ").replace(/^./, c=>c.toUpperCase())}</b>
-      <span>${esc(f.detail)}</span></button>`).join("") :
-      '<h3>No issues detected</h3><p>Check the printed copy before approving. OCR can miss small or faint text.</p>';
-    const p=data.products[item.report.code];
-    area.innerHTML += `<div class="step"><b>Product master · ${p.product_code}</b><p>${p.net_quantity} · MRP ₹${p.mrp_inr}</p></div>
-      <details class="step"><summary>Approved ingredients and claims</summary><p>${esc(p.ingredients_in_order)}</p><p>${esc(p.approved_claims)}</p></details>`;
-  } else if (tab==="review") {
+  if (tab==="checks") area.innerHTML=checks(item);
+  else if (tab==="review") {
     area.innerHTML=data.steps.map((s,i)=>{
       const d=decisions[i], active=item.waiting===s;
       const elapsed=duration(Date.now()/1000-(decisions.at(-1)||item).at);
@@ -113,7 +174,7 @@ function details() {
   } else {
     area.innerHTML='<h3>Version history</h3>'+[...data.packs[selected]].reverse().map(v=>`
       <div class="step"><button data-version="${v.version}">v${v.version} · ${v.status}</button>
-      <p>Uploaded by ${esc(v.actor)}</p><small>${when(v.at)} · ${v.report.findings.length} findings</small>
+      <p>Uploaded by ${esc(v.actor)}</p><small>${when(v.at)} · ${countText(v.report.findings.length)}</small>
       ${v.decisions.map(d=>'<p><b>'+d.role+'</b></p>'+decisionText(d)).join("")}
       <details><summary>File SHA-256</summary><small>${v.digest}</small></details></div>`).join("");
   }
@@ -125,17 +186,28 @@ function details() {
     (self ? "" : '<button class="primary" data-next="Approved">Approve</button>');
   else if (item.status==="Rejected" && number===data.packs[selected].length) buttons='<button data-next="revise">Upload revision</button>';
   else if (tab==="review") buttons='<button data-next="history">View history</button>';
-  el("next").innerHTML=`<b>${item.waiting ? "Waiting for "+item.waiting : item.status}</b>
+  const progress=data.steps.map((_,i)=>decisions[i]?.action==="Approved"?"done":decisions[i]?"failed":item.waiting&&i===decisions.length?"pending":"");
+  el("next").innerHTML=`<div class="row"><b>${item.waiting ? "Waiting for "+item.waiting : item.status}</b>
+    <small>${progress.filter(p=>p==="done").length}/${progress.length} approved</small></div>
+    <div class="trail" aria-hidden="true">${progress.map(p=>'<i class="'+p+'"></i>').join("")}</div>
     ${mine&&self ? '<p>You cannot approve your own upload.</p>' : ''}<div class="actions">${buttons}</div>`;
   evidence();
 }
-function scale(n) {
-  zoom=Math.min(400,Math.max(100,n));
-  el("canvas").style.width=zoom+"%";
-  el("fit").textContent=zoom===100 ? "Fit" : zoom+"%";
-  const desk=el("canvas").parentElement;
-  if(zoom===100) desk.scrollTo(0,0);
-  else if(!el("marker").hidden) el("marker").scrollIntoView({block:"nearest",inline:"center"});
+function compare() {
+  const versions=data.packs[selected], index=Math.max(1,number-1);
+  const pair=versions.slice(index-1,index+1);
+  const source=pair.find(v=>v.report.findings.some(f=>f.box));
+  el("compare-title").textContent=selected+" · "+nameFor(current());
+  el("compare-body").innerHTML=pair.map(v=>`<div class="pair">
+    <div class="row"><b>Version ${v.version} · ${v.status}</b><span class="tag ${v.report.findings.length?'warn':'ok'}">${countText(v.report.findings.length)}</span></div>
+    <img class="full" src="${path(v)}/image" alt="Version ${v.version}">
+    ${source?'<small>Same area on both proofs</small><div class="excerpt"><img alt="Comparison detail"></div>':''}
+    ${v.report.findings.map(f=>'<p><b>Rule '+f.rule+'</b> · '+esc(f.detail)+'</p>').join("") || '<p>No automated findings. Verify the changes visually.</p>'}
+    </div>`).join("");
+  const modal=el("comparison");
+  if(!modal.open)modal.showModal();
+  if(source)document.querySelectorAll(".excerpt img").forEach((img,i)=>
+    crop(img,pair[i],source.report.findings.find(f=>f.box).box,source.report.size));
 }
 function dialog(title,fields,submit,handler) {
   const form=el("entry");
@@ -143,20 +215,26 @@ function dialog(title,fields,submit,handler) {
   el("fields").innerHTML=fields;
   el("error").textContent="";
   el("submit").textContent=submit;
+  el("submit").className=submit==="Reject"?"danger":"primary";
   el("modal").showModal();
   form.onsubmit=async e=>{
     e.preventDefault();
+    if(el("submit").disabled)return;
     el("submit").disabled=true;
-    el("submit").textContent="Working…";
+    el("submit").textContent=submit==="Run checks"?"Reading artwork and checking rules…":"Working…";
     el("close").disabled=true;
     try {await handler(new FormData(form));el("modal").close();}
-    catch(err){el("error").textContent=err.message;}
+    catch(err){
+      if(err.status===409||err.status===401&&data.user){
+        el("modal").close();notice(err.message);await refresh(selected,null);
+      } else el("error").textContent=err.message;
+    }
     finally {el("submit").disabled=false;el("close").disabled=false;el("submit").textContent=submit;}
   };
 }
 function login(after) {
   const opts=Object.entries(data.users).map(([id,label])=>`<option value="${id}">${label} (${id})</option>`).join("");
-  dialog("Reviewer sign-in",`<label>Account<select name="name">${opts}</select></label>
+  dialog("Reviewer sign-in",`<label>Account<select name="name" autocomplete="username">${opts}</select></label>
     <label>Password<input type="password" name="password" autocomplete="current-password" required></label>`,
     "Sign in",async form=>{
       await api("/api/login",Object.fromEntries(form));await refresh();
@@ -166,34 +244,59 @@ function login(after) {
 function upload(revision) {
   if(!data.user) return login(()=>upload(revision));
   const product=current().report.code;
-  const opts=Object.entries(data.products).map(([key,p])=>`<option value="${key}" ${key===product?'selected':''}>${key} · ${esc(p.product_name)}</option>`).join("");
-  dialog(revision?"Upload a new version":"Upload artwork",`<label>Product<select name="code" ${revision?"disabled":""}>${opts}</select></label>
-    <label>Front and back in one file<input type="file" name="file" accept="image/png,image/jpeg" required></label>
-    <p class="muted">PNG or JPEG up to 6 MB. Unmatched claims may be sent to Gemini for review.</p>
-    ${revision?"<p>Uploading restarts approval at Design lead and supersedes the current version.</p>":""}`,"Run checks",async form=>{
+  const opts=Object.entries(data.products).map(([key,p])=>`<option value="${key}" ${revision&&key===product?'selected':''}>${key} · ${esc(p.product_name)}</option>`).join("");
+  dialog(revision?"Upload "+selected+" v"+(number+1):"Upload artwork",`<label>Product<select name="code" required ${revision?"disabled":""}><option value="">Choose the product to check</option>${opts}</select></label>
+    <label>Front and back in one file<input type="file" id="file" name="file" accept="image/png,image/jpeg" required></label>
+    <img id="preview" hidden alt="Selected artwork preview">
+    <p class="muted">PNG or JPEG, up to 4 MB. Put the front on the left. Unmatched claims may be sent to Gemini for review.</p>
+    ${revision?"<p>Replaces the current version and restarts review at Design lead.</p>":""}
+    ${data.user!=="designer"?'<p class="callout">Your role is an approval step. You cannot approve your own upload. Use the Designer account to complete all five steps.</p>':""}`,"Run checks",async form=>{
       if(revision){form.set("pack",selected);form.set("base",number);form.set("code",product);}
       const item=await api("/api/upload",form);
       tab="checks";el("search").value="";el("filter").selectedIndex=0;
       await refresh(item.pack,item.version);
+      notice(item.pack+" v"+item.version+" · "+countText(item.report.findings.length));
     });
+  const input=el("file"), preview=el("preview");
+  let url;
+  input.onchange=()=>{
+    if(url)URL.revokeObjectURL(url);
+    const file=input.files[0];
+    const error=file&&file.size>4*1024*1024?"Choose a file under 4 MB.":"";
+    input.setCustomValidity(error);el("error").textContent=error;
+    preview.hidden=!file||Boolean(error);
+    if(!preview.hidden){url=URL.createObjectURL(file);preview.src=url;}
+  };
+  el("modal").addEventListener("close",()=>{if(url)URL.revokeObjectURL(url);},{once:true});
 }
 function decision(action) {
   const reject=action==="Rejected", button=reject?"Reject":"Approve", item=current();
-  dialog(button+" "+selected+" v"+number,`<p>${item.report.findings.length} automated findings. Confirm you reviewed this version.</p>
+  const next=data.steps[item.decisions.length+1];
+  const outcome=reject?"Returns this artwork to the designer.":next?"The next reviewer is "+next+".":"This completes review and marks the pack ready to print.";
+  dialog(button+" "+selected+" v"+number,`<p>${countText(item.report.findings.length)}. ${outcome}</p>
     <label>${reject?"Required corrections":"Comment (optional)"}<textarea name="comment" maxlength="1200" ${reject?"required":""}></textarea></label>`,button,async form=>{
-      await api(path()+"/decision",{action,comment:form.get("comment")});tab="review";await refresh();
+      if(reject&&!form.get("comment").trim())throw new Error("Describe what the designer needs to change.");
+      await api(path()+"/decision",{action,comment:form.get("comment")});tab="review";await refresh();notice(outcome);
     });
 }
 el("queue").onclick=e=>{const id=e.target.closest("button")?.dataset.pack;if(id){tab="checks";choose(id);}};
 el("version").onchange=e=>choose(selected,Number(e.target.value));
 el("filter").onchange=queue;
 el("search").oninput=queue;
-el("tabs").onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;details();}};
+el("tabs").onclick=e=>{const t=e.target.closest("button")?.dataset.tab;if(t){tab=t;details();}};
 el("detail").onclick=e=>{
   const button=e.target.closest("button");
   if(!button)return;
   if(button.dataset.version){tab="checks";choose(selected,Number(button.dataset.version));}
-  else {focusIndex=Number(button.dataset.issue);details();if(zoom>100)scale(zoom);}
+  else {
+    focusIndex=Number(button.dataset.issue);
+    const location=current().report.findings[focusIndex].location.toLowerCase();
+    if(view!=="both")view=["front","back"].includes(location)?location:"both";
+    document.querySelectorAll("[data-issue]").forEach(b=>{
+      b.classList.toggle("active",b===button);b.setAttribute("aria-pressed",String(b===button));
+    });
+    evidence();scale(zoom);
+  }
 };
 el("next").onclick=e=>{
   const action=e.target.dataset.next;
@@ -204,13 +307,31 @@ el("next").onclick=e=>{
 };
 el("account").onclick=async()=>{
   if(!data.user)return login();
-  await api("/api/logout",{});tab="checks";await refresh("A04",1);
+  try{await api("/api/logout",{});tab="checks";await refresh("A04",1);}
+  catch(err){notice(err.message);}
 };
 el("upload").onclick=()=>upload(false);
 el("revise").onclick=()=>upload(true);
+el("compare").onclick=compare;
+el("close-compare").onclick=()=>el("comparison").close();
 el("close").onclick=()=>el("modal").close();
 el("modal").oncancel=e=>{if(el("submit").disabled)e.preventDefault();};
 el("fit").onclick=()=>scale(100);
 el("plus").onclick=()=>scale(zoom+50);
 el("minus").onclick=()=>scale(zoom-50);
+document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{view=b.dataset.view;evidence();scale(100);});
+el("expand").onclick=()=>{
+  const expanded=document.querySelector(".proof").classList.toggle("expanded");
+  el("expand").title=expanded?"Restore proof":"Expand proof";
+  el("expand").setAttribute("aria-label",el("expand").title);
+  evidence();scale(zoom);
+};
+window.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&document.querySelector(".proof.expanded"))el("expand").click();
+});
+window.addEventListener("resize",()=>{
+  if(!data)return;
+  evidence();scale(zoom);
+  if(el("comparison").open)compare();
+});
 refresh().catch(err=>{el("name").textContent=err.message;notice("Reload to try again.");});
