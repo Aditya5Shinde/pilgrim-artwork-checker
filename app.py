@@ -1,6 +1,7 @@
 """One FastAPI service for the web workspace, uploads, decisions and CSV exports."""
 import hashlib
 import hmac
+import io
 import json
 import os
 import secrets
@@ -16,8 +17,10 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 
 import workflow as wf
+import guidelines as guides
+from verification import verify
 from batch import OUTPUT, SAMPLES
-from checker import PRODUCTS, decode, inspect_pack, report_csv, scan
+from checker import PRODUCTS, decode, inspect_pack, report_csv
 from claims import assess, setting
 
 ROOT = Path(__file__).resolve().parent
@@ -68,6 +71,7 @@ def create_app(folder=None):
         with closing(sqlite3.connect(path)) as db:
             wf.schema(db)
     with wf.transaction(path, initialize=True) as db:
+        guides.initialize(db, key)
         if not wf.history(db, key):
             for file in sorted(SAMPLES.glob("*.png")):
                 data = file.read_bytes()
@@ -84,7 +88,8 @@ def create_app(folder=None):
         if request.method == "POST":
             if request.headers.get("x-review") != "1":
                 return JSONResponse({"detail": "Missing request header."}, status_code=403)
-            if int(request.headers.get("content-length") or 0) > LIMIT + 65536:
+            extra = LIMIT + 128000 if request.url.path.startswith("/api/guidelines/") else 0
+            if int(request.headers.get("content-length") or 0) > LIMIT + 65536 + extra:
                 return JSONResponse({"detail": "Maximum file size is 4 MB."}, status_code=413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -129,6 +134,7 @@ def create_app(folder=None):
     def health():
         with wf.transaction(path, write=False) as db:
             wf.history(db, key)
+            guides.history(db, key)
         return {"ok": True, "storage": "postgres" if hosted else "sqlite"}
 
     @api.get("/")
@@ -153,7 +159,50 @@ def create_app(folder=None):
     @api.get("/api/workspace")
     def workspace(request: Request):
         name = identity(request)
-        return dict(user=name, users=wf.USERS, steps=wf.STEPS, products=PRODUCTS, packs=visible(name))
+        packs = visible(name)
+        for versions in packs.values():
+            for v in versions:
+                report = v["report"]
+                if "ocr" not in report and v["digest"] in readings:
+                    report["ocr"] = dict(layout="Two-panel proof", method="base",
+                        text="\n".join(r[1] for r in readings[v["digest"]]),
+                        uncertain=[r[1] for r in readings[v["digest"]] if float(r[2]) < .8])
+        with wf.transaction(path, write=False) as db:
+            history = guides.history(db, key)
+        return dict(user=name, users=wf.USERS, steps=wf.STEPS, products=PRODUCTS, packs=packs,
+                    guidelines=history if name else history[:1], standard=guides.BASE)
+
+    @api.post("/api/guidelines/{operation}")
+    def guidelines(operation: Literal["preview", "activate"], parent: int = Form(),
+                   title: str = Form(""), master: UploadFile | None = File(None),
+                   checklist: UploadFile | None = File(None),
+                   rules: UploadFile | None = File(None), replace_master: bool = Form(False),
+                   replace_rules: bool = Form(False), token: str = Form(""),
+                   actor: str = Depends(require_user)):
+        uploads = []
+        for kind, file in (("master", master), ("checklist", checklist), ("rules", rules)):
+            if file and file.filename:
+                content = file.file.read(LIMIT + 1)
+                if len(content) > LIMIT:
+                    raise HTTPException(413, "Maximum file size is 4 MB.")
+                uploads.append((kind, file.filename, content))
+        with wf.transaction(path, write=False) as db:
+            versions = guides.history(db, key)
+        try:
+            draft = guides.preview(versions, actor, parent, title, uploads, replace_master, replace_rules)
+        except Exception as exc:
+            if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError):
+                raise HTTPException(422, str(exc)) from exc
+            raise HTTPException(422, "Cannot read this file. Use UTF-8 text or a valid Excel workbook.") from exc
+        signature = guides.token(key, draft)
+        if operation == "preview":
+            return dict(draft=draft, token=signature)
+        if not hmac.compare_digest(token.encode(), signature.encode()):
+            raise wf.Conflict("Files or versions changed. Preview again before activating.")
+        with wf.transaction(path) as db:
+            if len(guides.history(db, key)) != len(versions):
+                raise wf.Conflict("A newer version is available. Preview again.")
+            return guides.save(db, key, draft)
 
     @api.get("/api/packs/{pack}/{number}/image")
     def image(pack: str, number: int, request: Request):
@@ -162,20 +211,34 @@ def create_app(folder=None):
             row = db.execute("SELECT content FROM images WHERE digest=?", (digest,)).fetchone()
         if not row or hashlib.sha256(row[0]).hexdigest() != digest:
             raise wf.IntegrityError()
-        mime = "image/png" if row[0].startswith(b"\x89PNG") else "image/jpeg"
-        return Response(row[0], media_type=mime)
+        content = row[0]
+        if content.startswith(b"\xff\xd8"):
+            return Response(content, media_type="image/jpeg")
+        if not content.startswith(b"\x89PNG"):
+            preview = io.BytesIO()
+            decode(content).save(preview, format="PNG")
+            content = preview.getvalue()
+        return Response(content, media_type="image/png")
 
     @api.get("/api/packs/{pack}/{number}/report")
     def report(pack: str, number: int, request: Request):
         v = version(pack, number, identity(request))
-        return Response(report_csv([(pack, v["report"])]), media_type="text/csv",
+        snapshot = {"guideline_version": 1, **v["report"]}
+        return Response(report_csv([(pack, snapshot)]), media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{pack}_v{number}.csv"'})
 
     @api.post("/api/upload", status_code=201)
     def upload(file: UploadFile = File(), code: str = Form(), pack: str = Form(""),
-               base: int = Form(0), actor: str = Depends(require_user)):
-        if code not in PRODUCTS:
-            raise HTTPException(400, "Select a product.")
+               base: int = Form(0), guideline_version: int | None = Form(None),
+               actor: str = Depends(require_user)):
+        with wf.transaction(path, write=False) as db:
+            versions = guides.history(db, key)
+        try:
+            guide = guides.select(versions, len(versions) if guideline_version is None else guideline_version)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if code != "_unmatched" and code not in guide["products"]:
+            raise HTTPException(400, "Choose a product in this guideline version.")
         if pack and pack not in visible(actor):
             raise HTTPException(404, "Unknown artwork.")
         data = file.file.read(LIMIT+1)
@@ -183,8 +246,8 @@ def create_app(folder=None):
             raise HTTPException(413, "Maximum file size is 4 MB.")
         try:
             image = decode(data)
-            rows = readings.get(hashlib.sha256(data).hexdigest()) or scan(image)
-            result = inspect_pack(image, rows, code, semantic=assess)
+            rows = readings.get(hashlib.sha256(data).hexdigest())
+            result = verify(image, rows, code, guide, assess)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         with wf.transaction(path) as db:

@@ -1,6 +1,6 @@
 # Pilgrim artwork review
 
-Inspect a two-panel mock pack, open a finding on the proof, export a version-specific report and take a revision through five human decisions.
+Review a two-panel pack or a product photo, inspect OCR text and findings, export a version-specific report and take a revision through five human decisions.
 
 [Check results](output/check_results.csv) · [Build log](BUILD_LOG.md) · [Interview walkthrough](INTERVIEW.md) · [Deployment guide](DEPLOY.md)
 
@@ -17,6 +17,22 @@ python -m venv .venv
 Open http://127.0.0.1:8001. The public preview shows only the supplied files. Select A02 and switch to v1 to see the price correction. The app generates random passwords in `local/reviewers.json` on first start. Select a named account and enter the matching local password. Keep this file private. Demo users should only receive credentials through the reviewer's private access field.
 
 Copy `.env.example` to `.env` for a new installation and set `GEMINI_API_KEY` locally to enable optional model calls. With no key, unmatched claims go to human review. The credentials, SQLite file, signing secret and uploads must stay out of Git.
+
+## Guidelines and uploads
+
+Sign in and choose **Guidelines**, or choose **Upload artwork** and add supporting files there. Select a starting version from history and provide any combination of these files.
+
+| File | How to use it |
+| --- | --- |
+| Product master | Use the first sheet of an XLSX or a UTF-8 CSV following [the example](data/product_master.csv). Match by product code to update only populated cells. Replacing the master starts a new catalog. Separate ingredients and claims with semicolons. |
+| Excel checklist | Supply Action and Text columns on the first sheet. Require and Forbid trigger literal phrase checks. A free-form Rule column or additional conditions go to a reviewer. |
+| Markdown | Use one instruction per line. For example, `Require: For external use only` or `Forbid: Miracle`. Other instructions become human review findings. The [built-in standard](data/rules.md) always applies to matched two-panel proofs. |
+
+Preview the mapped columns, product changes, checks and manual review items. Activation creates a signed snapshot. Any authenticated role can activate one. The latest version is the default for new uploads. Select an earlier version for a particular upload or use it as the basis for new changes. Revisions default to the version used previously.
+
+The portal accepts PNG, JPEG, WebP, AVIF and JPEG XL up to 4 MB and 12 megapixels. Put the front on the left of a two-panel proof. For an unknown product choose **No master**. A later revision can link the product. A single view receives visible quantity, price and claim screening where possible and a manual review flag. The OCR tab shows recognized text and marks readings below 80% confidence for inspection.
+
+The app uses the original RapidOCR coordinates for proofs and tuned local inference for photos. It reuses saved readings for identical sample files. The three bundled ONNX models come from the [RapidOCR trial](ocr_lab/RAPID_TRIALS.md). See [model attribution](models/MODEL_LICENSES.md) and [license](models/LICENSE). The wordmark, brand copy and Inter font files come from [Pilgrim](https://discoverpilgrim.com/). See [Inter license](web/Inter-LICENSE.txt).
 
 ## Walk through the demo
 
@@ -52,3 +68,5 @@ node tests/review-ui.cjs local/workspace.json
 ```
 
 Start the local app before downloading the unsigned guest workspace used by the last two commands.
+
+With the original local trial data and images in place, run `python -m ocr_lab.verify_portal` for the 32-image regression. This uses a temporary database, disables external claim calls and compares the proof findings and 80 selected photo strings. These inputs were used in development and do not establish accuracy on unseen products.

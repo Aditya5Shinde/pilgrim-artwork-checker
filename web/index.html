@@ -9,12 +9,10 @@
 </head>
 <body>
 <header>
-  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-    <path fill="#5142BD" d="M1 8 14 1v23L1 31z"/><path fill="#9986FF" d="M17 1 30 8v23l-13-7z"/>
-    <path fill="#fff" d="m5 11 6-3v4l-6 3zm0 7 6-3v2l-6 3z"/>
-  </svg>PILGRIM</div>
+  <div class="brand"><img width="126" height="35" src="/web/pilgrim.png" alt="Pilgrim"></div>
   <span class="brand-page">Artwork review</span>
   <div class="spacer"></div>
+  <button class="plain" id="guidelines"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 2 4v15c3 0 7 0 10 2 3-2 7-2 10-2V4c-3 0-7 0-10 2v15"/></svg> Guidelines</button>
   <button id="account" class="plain">Sign in</button>
   <button id="upload" class="primary">＋ Upload artwork</button>
 </header>
@@ -65,7 +63,7 @@
         <div class="legend"><span id="legend"></span><span id="size"></span></div>
       </section>
       <section class="panel" aria-label="Review details">
-        <div id="tabs"><button data-tab="checks">Findings</button><button data-tab="review">Review</button><button data-tab="history">History</button></div>
+        <div id="tabs"><button data-tab="checks">Findings</button><button data-tab="ocr">OCR</button><button data-tab="review">Review</button><button data-tab="history">History</button></div>
         <div id="detail"></div>
         <div id="next"></div>
       </section>
@@ -76,8 +74,49 @@
   <form id="entry">
     <div class="row"><h2 id="prompt"></h2><button type="button" id="close" class="plain" aria-label="Close">×</button></div>
     <div id="fields"></div>
+    <div id="processing" role="status" hidden>
+      <div class="scanner"><img src="/web/pilgrim.png" width="146" alt="Pilgrim"></div>
+      <h2>Checking your artwork</h2>
+      <p>Reading the label with RapidOCR and checking the selected guidelines.</p>
+      <div class="loading-track"></div>
+    </div>
     <div id="error" role="alert"></div>
     <button class="primary" id="submit"></button>
+  </form>
+</dialog>
+<dialog id="library" aria-labelledby="library-title">
+  <div class="row"><h2 id="library-title">Guidelines</h2><button id="close-library" class="plain" aria-label="Close guidelines">×</button></div>
+  <form id="guide-form">
+    <div id="guide-edit">
+      <label>Version history<select name="parent" id="guide-parent"></select></label>
+      <div id="guide-summary"></div>
+      <div class="row divider"><h3>Create a version</h3><small id="based-on"></small></div>
+      <p class="muted">Upload any combination of files. Anything you leave out carries over from the selected version.</p>
+      <label>Version name <small>(optional)</small><input name="title" maxlength="100" placeholder="e.g. Rosemary range · December"></label>
+      <div class="file-grid">
+        <label>Product master<input type="file" name="master" accept=".xlsx,.csv">
+          <small>Excel first sheet or CSV · 4 MB</small>
+          <select aria-label="Master update mode" name="replace_master"><option value="false">Update by product code</option><option value="true">Replace entire master</option></select>
+        </label>
+        <label>Rule checklist<input type="file" name="checklist" accept=".xlsx">
+          <small>Excel first sheet · 4 MB</small>
+        </label>
+        <label>Markdown guidelines<input type="file" name="rules" accept=".md,.markdown">
+          <small>Markdown · 128 KB</small>
+        </label>
+        <label>Rule updates
+          <select aria-label="Guideline update mode" name="replace_rules"><option value="false">Add to existing rules</option><option value="true">Replace additional rules</option></select>
+        </label>
+      </div>
+      <details><summary>File formats and examples</summary>
+        <p>For updates, include product_code and the fields that changed. Empty cells keep their previous values. New products also need product_name, net_quantity, mrp_inr and ingredients_in_order. Separate ingredients and approved_claims with semicolons.</p>
+        <p>For a rule checklist, use columns named Action and Text. Choose Require or Forbid for automatic checks. A Rule column with free text goes to human review.</p>
+        <p>For automatic Markdown checks, write one line per phrase such as <code>Require: For external use only</code> or <code>Forbid: Miracle</code>. Other instructions go to a reviewer. Pilgrim’s standard checks stay in place.</p>
+      </details>
+    </div>
+    <div id="draft" hidden></div>
+    <div id="guide-error" role="alert"></div>
+    <div class="actions"><button type="button" id="edit-again" hidden>Edit files</button><button class="primary" id="save-guide">Preview changes</button></div>
   </form>
 </dialog>
 <dialog id="comparison" aria-labelledby="compare-title">

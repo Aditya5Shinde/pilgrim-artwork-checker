@@ -8,7 +8,8 @@ from functools import lru_cache
 from statistics import median
 from threading import Lock
 
-from PIL import Image, UnidentifiedImageError
+import pillow_jxl  # Register JPEG XL with Pillow.
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from pricing import MASTER, check_price
 
@@ -37,13 +38,13 @@ def engine():
 
 def decode(data):
     try:
-        image = Image.open(io.BytesIO(data), formats=("PNG", "JPEG"))
+        image = Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "AVIF", "JXL", "WEBP"))
         if image.width * image.height > 12_000_000 or min(image.size) < 120:
             raise ValueError("Use an image between 120 pixels per side and 12 megapixels.")
         image.load()
-        return image.convert("RGB")
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
-        raise ValueError("Choose a readable PNG or JPEG.") from exc
+        return ImageOps.exif_transpose(image).convert("RGB")
+    except (UnidentifiedImageError, OSError, RuntimeError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Choose a readable PNG, JPEG, WebP, AVIF or JPEG XL.") from exc
 
 
 def scan(image):
@@ -89,13 +90,13 @@ def title_for(front, product):
     return max(candidates, key=lambda x: x[0], default=(0, "", []))
 
 
-def inspect_pack(image, rows, code=None, semantic=None):
+def inspect_pack(image, rows, code=None, semantic=None, products=PRODUCTS):
     lines = layout(image, rows)
     front = [line for line in lines if line["panel"] == "Front"]
     back = [line for line in lines if line["panel"] == "Back"]
     if code is None:
-        code = max(PRODUCTS, key=lambda key: title_for(front, PRODUCTS[key])[0])
-    product = PRODUCTS[code]
+        code = max(products, key=lambda key: title_for(front, products[key])[0])
+    product = products[code]
     findings = []
 
     def flag(kind, rule, detail, line=None, area="Both panels"):
@@ -245,9 +246,10 @@ def report_csv(reports):
     writer = csv.writer(out)
     writer.writerow(["artwork", "error_type", "detail"])
     for name, report in reports:
+        prefix = f"Guidelines v{report['guideline_version']} | " if "guideline_version" in report else ""
         for finding in report["findings"]:
             writer.writerow([name, finding["error_type"],
-                             f"Rule {finding['rule']} | {finding['location']} | {finding['detail']}"])
+                             prefix + f"Rule {finding['rule']} | {finding['location']} | {finding['detail']}"])
         if not report["findings"]:
-            writer.writerow([name, "NONE", "No issues detected"])
+            writer.writerow([name, "NONE", prefix + "No issues detected"])
     return out.getvalue()

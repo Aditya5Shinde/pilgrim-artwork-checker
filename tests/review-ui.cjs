@@ -10,7 +10,22 @@ async function run() {
   w.HTMLElement.prototype.scrollTo=w.HTMLElement.prototype.scrollBy=()=>{};
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+  const draft={...sample.guidelines[0],version:2,title:"Rosemary <b>test</b>",parent:1,
+    products:{...sample.products,NEW:{...sample.products.P1,product_name:"New serum"}},
+    added:["NEW"],checks:[{kind:"review",text:"Check logo placement"}]};
+  let finish;
   w.fetch=async (p,opts)=>{
+    if(p==="/api/guidelines/preview")return {ok:true,json:async()=>({draft,token:"signed"})};
+    if(p==="/api/guidelines/activate"){
+      assert.equal(opts.body.get("token"),"signed");
+      sample.guidelines.push(draft);
+      return {ok:true,json:async()=>draft};
+    }
+    if(p==="/api/upload"){
+      assert.equal(opts.body.get("guideline_version"),"2");
+      assert.equal(opts.body.get("code"),"NEW");
+      return new Promise(resolve=>{finish=()=>resolve({ok:false,status:422,json:async()=>({detail:"Try again"})});});
+    }
     if(p==="/api/login")sample.user=JSON.parse(opts.body).name;
     return {ok:true,json:async()=>sample};
   };
@@ -50,13 +65,38 @@ async function run() {
   await new Promise(r=>setTimeout(r,20));
   assert(get("#file"));
   assert(get("#fields").textContent.includes("cannot approve"));
+  const art=get("#file"),submit={preventDefault(){}};
+  get("#add-guide").click();
+  assert(get("#library").open);
+  await get("#guide-form").onsubmit(submit);
+  assert.match(get("#draft").textContent,/Check logo placement/);
+  assert.equal(get("#draft h3 b"),null);
+  assert.equal(get("#save-guide").textContent,"Activate version");
+  get("#edit-again").click();
+  assert(get("#draft").hidden);
+  await get("#guide-form").onsubmit(submit);
+  await get("#guide-form").onsubmit(submit);
+  assert.equal(get("#file"),art);
+  assert.equal(get("#product").value,"NEW");
+  assert.equal(get("#guide-choice").value,"2");
+  const uploading=get("#entry").onsubmit(submit);
+  assert(!get("#processing").hidden);
+  finish();
+  await uploading;
+  assert(get("#processing").hidden);
+  assert.match(get("#error").textContent,/Try again/);
   get("#close").click();
+  get("#guidelines").click();
+  assert.equal(get("#guide-parent").options.length,2);
+  get("#close-library").click();
+  get('[data-tab="ocr"]').click();
+  assert.match(get("#detail").textContent,/RapidOCR/);
   get('[data-next="Rejected"]').click();
   assert(get("textarea").required);
   get("textarea").value="   ";
   await get("#entry").onsubmit({preventDefault(){}});
   assert(get("#error").textContent.includes("Describe"));
-  console.log("PASS: queue, crops, panels, zoom, compare, history, upload and rejection controls");
+  console.log("PASS: queue, crops, panels, zoom, compare, history, upload, guideline preview, activation, OCR progress and rejection controls");
   w.close();
 }
 run().catch(err=>{console.error(err);process.exitCode=1;});

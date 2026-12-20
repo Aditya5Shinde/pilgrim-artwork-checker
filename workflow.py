@@ -84,7 +84,7 @@ def upload(db, key, actor, data, report, pack=None, base=0):
     versions = packs.get(pack, [])
     if len(versions) != base:
         raise Conflict("Another version has arrived. Refresh before uploading.")
-    if versions and versions[-1]["report"]["code"] != report["code"]:
+    if versions and versions[-1]["report"]["code"] not in ("_unmatched", report["code"]):
         raise Conflict("A revision must use the same product.")
     digest = hashlib.sha256(data).hexdigest()
     db.execute("INSERT INTO images VALUES (?,?) ON CONFLICT(digest) DO NOTHING", (digest, data))
