@@ -4,7 +4,9 @@ The local preview uses SQLite. Production uses a separate Supabase PostgreSQL da
 
 ## 1. Prepare the database
 
-Create a dedicated free project in the [Supabase dashboard](https://supabase.com/dashboard). Choose **Connect** and select **Transaction pooler**. Copy the URI on port 6543. Replace the password placeholder with the URL-encoded database password. Add `?sslmode=require` if there are no query parameters, or `&sslmode=require` if there are. This is the server's `DATABASE_URL`. A Supabase public API key will not work here. Keep it out of the browser, Git and the submission.
+Create a dedicated project in the [Supabase dashboard](https://supabase.com/dashboard). Choose **Connect** and select **Transaction pooler**. Copy the URI on port 6543. Replace the password placeholder with the URL-encoded database password. Add `?sslmode=verify-full` if there are no query parameters, or `&sslmode=verify-full` if there are. This is the server's `DATABASE_URL`. Keep it out of the browser, Git and the submission.
+
+The app verifies the pooler hostname against the bundled public [Supabase root certificate](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt). If Supabase rotates its CA, use the new public certificate from [Database settings](https://supabase.com/docs/guides/platform/ssl-enforcement). Keep the same signing secret across deployments to preserve access to signed history.
 
 The first application start creates an isolated `pack_review` schema. Use a new database with permission to create schemas, tables, functions and triggers. Never expose this schema through the Supabase Data API. Do not enable a public write policy. The code follows the [serverless transaction pooler guidance](https://supabase.com/docs/guides/database/connecting-to-postgres) and disables prepared statements.
 

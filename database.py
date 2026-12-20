@@ -46,8 +46,13 @@ def transaction(target, *, write=True, initialize=False):
         return
 
     import psycopg
+    params = psycopg.conninfo.conninfo_to_dict(target)
+    tls = {}
+    if params.get("host", "").lower().endswith((".pooler.supabase.com", ".pooler.supabase.co")):
+        tls["sslmode"] = "verify-full"
+        tls["sslrootcert"] = params.get("sslrootcert") or str(Path(__file__).with_name("supabase-root-2021.crt"))
     # Disable prepared statements for Supabase's transaction pooler.
-    with psycopg.connect(target, prepare_threshold=None, connect_timeout=10) as connection:
+    with psycopg.connect(target, prepare_threshold=None, connect_timeout=10, **tls) as connection:
         db = Postgres(connection)
         db.execute("SET LOCAL lock_timeout = '12s'")
         if write:
