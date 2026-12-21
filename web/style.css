@@ -52,6 +52,12 @@ nav button.active{color:#005e5d;background:#e6f7f5;border-color:#a7dbd5;box-shad
 nav small{display:block;font-weight:450;margin-top:4px;font-size:11.5px}
 nav small em{font-style:normal;margin-left:4px;color:var(--amber)}
 nav .clean{color:var(--green)}
+.queue-label{color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:10px 9px 6px}
+.queue-card{padding:12px;margin:4px 0 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;overflow-wrap:anywhere}
+.queue-card button{width:auto;flex:none;min-height:30px;margin:9px 0 0;padding:5px 8px;font-size:12px;border:1px solid var(--line);border-radius:7px;color:var(--teal)}
+button.remove{color:#a03725;border-color:#edd4d0}
+button.remove:hover{color:#882916;background:#fff3ee}
+#fields,#prompt{overflow-wrap:anywhere}
 small,#size,#meta,.legend,.muted{color:var(--muted);font-size:12px}
 .workspace{display:flex;flex-direction:column;min-width:0;min-height:0;padding:22px clamp(16px,2vw,32px) 24px;background:radial-gradient(ellipse at top right,#e5f5f1,transparent 57%),linear-gradient(120deg,#fafaf6,#f2f7f6)}
 .title{margin-bottom:20px;flex-wrap:wrap}
@@ -138,6 +144,8 @@ dialog textarea{min-height:100px}#error{color:#a03725;margin:8px 0}
   .tools select{max-width:45%}
   nav{display:flex;gap:6px}
   nav button{flex:0 0 212px;margin:0;padding:8px;font-size:12px}
+  .queue-label{display:none}
+  .queue-card{flex:0 0 222px;margin:0;padding:9px}
   .proof,.panel{height:74vh;min-height:495px}
 }
 @media(max-width:710px){

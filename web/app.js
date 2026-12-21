@@ -43,6 +43,7 @@ async function api(url, body) {
   return response.json();
 }
 async function refresh(id=selected, version=number) {
+  const firstVisit=!data;
   data = await api("/api/workspace");
   el("account").hidden=!!data.test_profiles;
   el("test-mode").hidden=el("profile").hidden=!data.test_profiles;
@@ -52,9 +53,16 @@ async function refresh(id=selected, version=number) {
   }
   el("account").textContent = data.user ? data.users[data.user] + " · Sign out" : "Sign in";
   el("filter").options[1].disabled=!data.user;
-  if(!data.user && el("filter").selectedIndex===1) el("filter").selectedIndex=0;
+  el("trash-filter").disabled=!data.user;
+  if(el("filter").selectedOptions[0].disabled) el("filter").selectedIndex=0;
+  if(firstVisit || !id) id=latestUpload()||"A04";
   choose(data.packs[id] ? id : "A04", version);
 }
+function latestUpload() {
+  return Object.values(data.packs).map(v=>v.at(-1)).filter(v=>v.pack.startsWith("P-"))
+    .sort((a,b)=>b.at-a.at)[0]?.pack;
+}
+const canManage = owner => owner && (owner===data.user || data.test_profiles);
 function choose(id, v) {
   selected = id;
   const versions = data.packs[id];
@@ -63,7 +71,9 @@ function choose(id, v) {
   const item = current();
   el("version").innerHTML = versions.map(x=>`<option value="${x.version}">Version ${x.version}</option>`).join("");
   el("version").value = number;
-  el("meta").innerHTML = `${id} · ${item.report.code==="_unmatched"?"No master":esc(item.report.code)} <span class="pill ${item.status.split(" ")[0].toLowerCase()}">${item.status}</span> ${data.user ? "" : "Sample preview"}`;
+  const uploaded=id.startsWith("P-");
+  const label=uploaded ? "Test upload · "+esc(data.users[versions[0].actor]) : (data.user ? "" : "Sample preview");
+  el("meta").innerHTML = `${id} · ${item.report.code==="_unmatched"?"No master":esc(item.report.code)} <span class="pill ${item.status.split(" ")[0].toLowerCase()}">${item.status}</span> ${label}`;
   el("name").textContent = nameFor(item);
   el("revise").hidden = number !== versions.length || !data.user;
   el("compare").hidden = versions.length<2;
@@ -80,23 +90,53 @@ function choose(id, v) {
 }
 function queue() {
   const q = el("search").value.trim().toLowerCase(), filter=el("filter").value;
+  el("delete-upload").hidden=true;
+  const matches = text => text.toLowerCase().includes(q);
+  if(filter==="Deleted uploads"){
+    const deleted=(data.deleted||[]).filter(v=>matches(v.pack+" "+v.name)).sort((a,b)=>b.at-a.at);
+    el("total").textContent=deleted.length;
+    el("queue").innerHTML=deleted.map(v=>`<div class="queue-card"><b>${esc(v.name)}</b>
+      <small>${v.pack} · Deleted ${when(v.at)}</small>
+      <button data-restore="${v.pack}">Restore upload</button></div>`).join("") ||
+      '<p class="muted">No matching deleted uploads for this profile. Switch to the original uploader to restore.</p>';
+    return;
+  }
+  const catalog=data.guidelines.at(-1).products;
+  const products=["All items","Custom products"].includes(filter) ?
+    Object.keys(data.custom_owners||{}).filter(code=>matches(code+" "+catalog[code].product_name)) : [];
   let entries = Object.values(data.packs).map(versions=>versions.at(-1));
   entries.sort((a,b)=>Number(b.pack.startsWith("P-"))-Number(a.pack.startsWith("P-")) ||
       (a.pack.startsWith("P-") ? b.at-a.at : a.pack.localeCompare(b.pack)));
   entries = entries.filter(v=>{
-    if (!(v.pack+" "+v.report.code+" "+nameFor(v)).toLowerCase().includes(q)) return false;
+    if (!matches(v.pack+" "+v.report.code+" "+nameFor(v))) return false;
+    if (filter==="Test uploads") return v.pack.startsWith("P-");
     if (filter==="My reviews") return data.user && v.waiting===data.users[data.user];
     if (filter==="With findings") return v.report.findings.length>0;
-    return filter==="All artworks" || v.status===filter;
+    return filter==="All items" || v.status===filter;
   });
-  el("total").textContent = entries.length;
-  el("queue").innerHTML = entries.map(v=>{
+  el("total").textContent = entries.length+products.length;
+  const cards=products.map(code=>{
+    const p=catalog[code];
+    return `<div class="queue-card"><b>${esc(p.product_name)}</b>
+      <small>${esc(code)} · ${esc(p.net_quantity)} · ₹${esc(p.mrp_inr)}</small>
+      <div class="actions"><button data-upload-code="${esc(code)}">Upload artwork</button>
+      ${canManage(data.custom_owners[code])?`<button class="remove" data-remove-code="${esc(code)}">Delete</button>`:""}</div></div>`;
+  }).join("");
+  function artworkRow(v){
     const n=v.report.findings.length;
     return `<button data-pack="${v.pack}" class="${v.pack===selected?'active':''}" aria-current="${v.pack===selected}">
       <span class="thumb"><img alt="" loading="lazy" src="${path(v)}/image"></span>
       <span>${esc(nameFor(v))}<small>${v.pack} · v${v.version} <em class="${n?'':'clean'}">${countText(n)}</em></small>
       ${data.user?'<small>'+esc(v.waiting || v.status)+'</small>':''}</span></button>`;
-  }).join("") || '<p class="muted">No matching artworks. Try another filter.</p>';
+  }
+  const uploads=entries.filter(v=>v.pack.startsWith("P-")).map(artworkRow).join("");
+  const samples=entries.filter(v=>!v.pack.startsWith("P-")).map(artworkRow).join("");
+  el("delete-upload").hidden=!(selected.startsWith("P-") && canManage(data.packs[selected][0].actor)
+    && entries.some(v=>v.pack===selected));
+  const section=(title,rows)=>rows ? '<h3 class="queue-label">'+title+'</h3>'+rows : "";
+  el("queue").innerHTML=section("Test uploads",uploads)+section("Custom products",cards)+
+    (uploads||cards?section("Sample artworks",samples):samples) ||
+    '<p class="muted">No matching items. Try another filter.</p>';
 }
 
 // Position the original image inside the crop. This preserves fine print at native resolution.
@@ -201,6 +241,7 @@ function versionHistory() {
       <div class="step"><button data-version="${v.version}">v${v.version} · ${v.status}</button>
       <p>Uploaded by ${esc(v.actor)}</p><p>${esc(guideName(v))}</p><small>${when(v.at)} · ${countText(v.report.findings.length)}</small>
       ${v.decisions.map(d=>'<p><b>'+d.role+'</b></p>'+decisionText(d)).join("")}
+      ${(v.changes||[]).map(c=>`<p>${c.action} by ${esc(data.users[c.actor])} · ${when(c.at)}</p>`).join("")}
       <details><summary>File SHA-256</summary><small>${v.digest}</small></details></div>`).join("");
 }
 
@@ -385,8 +426,13 @@ function library(version,onUse) {
       else {
         fields.set("token",token);
         const saved=await api("/api/guidelines/activate",fields);
-        if(saved.version===data.guidelines.length+1)data.guidelines.push(saved);
-        else data.guidelines=(await api("/api/workspace")).guidelines;
+        await refresh();
+        if(saved.added.length){
+          el("filter").value="All items";
+          el("search").value="";
+          queue();
+          el("queue").querySelector("[data-upload-code]")?.closest(".queue-card").scrollIntoView?.({block:"nearest"});
+        }
         dialog.close();
         if(onUse)onUse(saved);
         else notice("Guidelines v"+saved.version+" activated");
@@ -394,7 +440,7 @@ function library(version,onUse) {
     } catch(err) {
       if(err.status===409) {
         stage(null);
-        data.guidelines=(await api("/api/workspace")).guidelines;
+        await refresh();
         const selectedParent=parent.value;
         parent.innerHTML=guideOptions();
         parent.value=selectedParent;
@@ -408,8 +454,8 @@ function library(version,onUse) {
 el("guidelines").onclick=()=>library();
 el("close-library").onclick=()=>el("library").close();
 
-function upload(revision) {
-  if(!data.user) return login(()=>upload(revision));
+function upload(revision, preferredCode) {
+  if(!data.user) return login(()=>upload(revision, preferredCode));
   const product=current().report.code;
   const fixed=revision&&product!=="_unmatched";
   dialog(revision?"Upload "+selected+" v"+(number+1):"Upload artwork",`
@@ -428,6 +474,7 @@ function upload(revision) {
       const item=await api("/api/upload",form);
       tab="checks";el("search").value="";el("filter").selectedIndex=0;
       await refresh(item.pack,item.version);
+      el("queue").scrollTop=el("queue").scrollLeft=0;
       notice(item.pack+" v"+item.version+" · "+countText(item.report.findings.length));
     },{scan:true});
   const choice=el("guide-choice"), selector=el("product");
@@ -443,7 +490,7 @@ function upload(revision) {
   }
   if(revision)choice.value=current().report.guideline_version||1;
   choice.onchange=()=>populate(fixed?product:null);
-  populate(revision?product:null);
+  populate(revision?product:preferredCode);
   el("add-guide").onclick=()=>library(choice.value,g=>{
     choice.innerHTML=guideOptions();
     choice.value=g.version;
@@ -472,7 +519,63 @@ function decision(action) {
       await api(path()+"/decision",{action,comment:form.get("comment")});tab="review";await refresh();notice(outcome);
     },{danger:reject});
 }
-el("queue").onclick=e=>{const id=e.target.closest("button")?.dataset.pack;if(id){tab="checks";choose(id);}};
+function confirmRemoval(owner, title, explanation, submit, remove) {
+  const change=owner!==data.user;
+  if(!canManage(owner))return;
+  const role=esc(data.users[owner]);
+  dialog(title,explanation+(change?`<p>This will switch your demo profile to <b>${role}</b>, the original uploader.</p>`:""),
+    change?"Switch to "+data.users[owner]+" and delete":submit, async()=>{
+      if(change)await switchProfile(owner);
+      await remove();
+    },{danger:true});
+}
+el("delete-upload").onclick=()=>{
+  const versions=data.packs[selected], v=versions.at(-1), owner=versions[0].actor;
+  confirmRemoval(owner,"Delete upload "+v.pack+"?",
+    `<p><b>${esc(nameFor(v))}</b></p><p>Remove ${versions.length===1?"this artwork":"all "+versions.length+" versions"} from the shared queue? The files, reports and approval history are kept. Restore from <b>Deleted uploads</b> as ${esc(data.users[owner])}.</p>`,
+    "Delete upload",async()=>{
+      await api("/api/packs/"+v.pack+"/visibility",{action:"Deleted",version:v.version,
+        decisions:v.decisions.length,changes:v.changes?.length||0});
+      tab="checks";el("search").value="";el("filter").selectedIndex=0;
+      await refresh(null,null);
+      notice(v.pack+" deleted. Restore it under Deleted uploads.");
+    });
+};
+function removeProduct(code){
+  const g=data.guidelines.at(-1), product=g.products[code];
+  confirmRemoval(data.custom_owners[code],"Delete product "+code+"?",
+    `<p><b>${esc(product.product_name)}</b> will be removed from the default product list for everyone. This creates a new guideline version. Older guidelines and existing artwork reviews stay available.</p>`,
+    "Delete product",async()=>{
+      await api("/api/products/remove",{code,base:g.version});
+      el("filter").selectedIndex=0;el("search").value="";
+      await refresh();
+      notice(code+" removed from the current catalog.");
+    });
+}
+async function restoreUpload(button,pack){
+  const v=data.deleted.find(item=>item.pack===pack);
+  button.disabled=true;
+  try{
+    await api("/api/packs/"+pack+"/visibility",{action:"Restored",version:v.version,
+      decisions:v.decisions,changes:v.changes});
+    tab="checks";el("filter").selectedIndex=0;el("search").value="";
+    await refresh(pack,v.version);
+    notice(pack+" restored.");
+  }catch(err){
+    button.disabled=false;
+    notice(err.message);
+    if(err.status===409 || err.status===401)await refresh();
+  }
+}
+el("queue").onclick=e=>{
+  const button=e.target.closest("button");
+  if(!button)return;
+  const {pack,uploadCode,removeCode,restore}=button.dataset;
+  if(pack){tab="checks";choose(pack);}
+  else if(uploadCode)upload(false,uploadCode);
+  else if(removeCode)removeProduct(removeCode);
+  else if(restore)restoreUpload(button,restore).catch(err=>notice(err.message));
+};
 el("version").onchange=e=>choose(selected,Number(e.target.value));
 el("filter").onchange=queue;
 el("search").oninput=queue;

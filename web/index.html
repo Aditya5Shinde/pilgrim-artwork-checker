@@ -17,16 +17,20 @@
   <select id="profile" hidden aria-label="Switch demo profile" aria-describedby="test-mode"></select>
   <button id="upload" class="primary">＋ Upload artwork</button>
 </header>
-<div id="test-mode" hidden><b>Demo mode</b> Switch profiles without a password. Anyone with the link can view demo uploads. Production will require a password.</div>
+<div id="test-mode" hidden><b>Shared demo</b> Anyone with the link can see test uploads. Use mock data only. Switch profiles to review or manage uploads.</div>
 <main>
   <aside>
     <div class="row"><h2>Review queue</h2><span id="total"></span></div>
     <div class="tools">
       <label class="search">
         <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-        <input id="search" placeholder="Search product or ID" type="search" aria-label="Search artworks">
+        <input id="search" placeholder="Search product or ID" type="search" aria-label="Search products and artworks">
       </label>
-      <select id="filter" aria-label="Filter artwork list"><option>All artworks</option><option>My reviews</option><option>With findings</option><option>Rejected</option><option>Ready to print</option></select>
+      <select id="filter" aria-label="Filter artwork list">
+        <option>All items</option><option>My reviews</option><option>Test uploads</option>
+        <option>Custom products</option><option>With findings</option><option>Rejected</option>
+        <option>Ready to print</option><option id="trash-filter">Deleted uploads</option>
+      </select>
     </div>
     <nav id="queue" aria-label="Artworks"></nav>
   </aside>
@@ -37,6 +41,7 @@
         <select id="version" aria-label="Select version"></select>
         <button id="compare" hidden>Compare versions</button>
         <button id="revise" hidden>New version</button>
+        <button id="delete-upload" class="remove" hidden>Delete upload</button>
         <a class="button" id="csv" title="Download this version’s check report">
           <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
           Export CSV

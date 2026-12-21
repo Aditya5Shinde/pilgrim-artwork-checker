@@ -21,7 +21,27 @@ async function run() {
     if(p==="/api/guidelines/activate"){
       assert.equal(opts.body.get("token"),"signed");
       sample.guidelines.push(draft);
+      sample.custom_owners={NEW:"design"};
       return {ok:true,json:async()=>draft};
+    }
+    if(p==="/api/products/remove"){
+      assert.deepEqual(JSON.parse(opts.body),{code:"NEW",base:2});
+      sample.custom_owners={};
+      sample.guidelines.push({...sample.guidelines[0],version:3});
+    }
+    if(p==="/api/packs/P-007/visibility"){
+      const body=JSON.parse(opts.body);
+      assert.equal(sample.user,"designer");
+      if(body.action==="Deleted"){
+        assert.equal(body.changes,0);
+        delete sample.packs["P-007"];
+        sample.deleted=[{name:"Test",pack:"P-007",version:1,decisions:0,changes:1,at:42}];
+      }else{
+        assert.equal(body.action,"Restored");
+        assert.equal(body.changes,1);
+        sample.deleted=[];
+        sample.packs["P-007"]=[testUpload];
+      }
     }
     if(p==="/api/upload"){
       assert.equal(opts.body.get("guideline_version"),"2");
@@ -124,6 +144,39 @@ async function run() {
   assert.equal(get("#profile").value,"design");
   assert(get("#csv").href.includes("/A10/"));
   assert(get('[data-next="Approved"]'));
+  assert(get("#delete-upload").hidden);
+  assert(get('[data-upload-code="NEW"]'));
+  get('[data-upload-code="NEW"]').click();
+  assert.equal(get("#product").value,"NEW");
+  get("#close").click();
+  get('[data-remove-code="NEW"]').click();
+  assert.match(get("#prompt").textContent,/Delete product NEW/);
+  await get("#entry").onsubmit(submit);
+  assert(!get('[data-upload-code="NEW"]'));
+  const testUpload={...sample.packs.A01[0],pack:"P-007",actor:"designer"};
+  sample.packs["P-007"]=[testUpload];
+  get("#profile").value="";
+  await get("#profile").onchange({target:get("#profile")});
+  assert.equal(get("[data-pack]").dataset.pack,"P-007");
+  get("#filter").value="Test uploads";
+  get("#filter").onchange();
+  assert.equal(doc.querySelectorAll("[data-pack]").length,1);
+  get("[data-pack]").click();
+  assert(!get("#delete-upload").hidden);
+  get("#delete-upload").click();
+  assert.match(get("#submit").textContent,/Switch to Designer and delete/);
+  get("#close").click();
+  assert(get('[data-pack="P-007"]'));
+  get("#delete-upload").click();
+  await get("#entry").onsubmit(submit);
+  assert(!get('[data-pack="P-007"]'));
+  assert.equal(get("#profile").value,"designer");
+  get("#filter").value="Deleted uploads";
+  get("#filter").onchange();
+  get('[data-restore="P-007"]').click();
+  await new Promise(r=>setTimeout(r,30));
+  assert(get('[data-pack="P-007"]').classList.contains("active"));
+  console.log("PASS: product cards, guest uploads, filters, cancel, delete and restore");
   console.log("PASS: queue, crops, panels, zoom, compare, history, upload, guideline preview, activation, OCR progress and rejection controls");
   w.close();
 }

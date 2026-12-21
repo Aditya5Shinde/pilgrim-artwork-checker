@@ -6,6 +6,14 @@ Check a pack against a product master, inspect the evidence for each finding and
 
 **The hosted demo is shared.** Choose a role in the header to start. Anyone with the link can act as any demo reviewer and view demo uploads and comments. Use mock data only. Password-protected reviews use a separate database schema.
 
+## Manage test items
+
+The shared demo shows test uploads above the samples, even as a guest. Select **Test uploads** in the queue to see just the uploaded artworks. Select a P-number, choose **Delete upload** and confirm. This hides all versions and blocks further reviews. Files, reports and signed history are retained. To restore an upload, select its original uploader profile, choose **Deleted uploads** in the queue and click **Restore upload**. A01–A12 stay in the queue.
+
+Products added through Guidelines appear under **Custom products** even before they have artwork. Choose **Upload artwork** on the product card to preselect its code. **Delete** creates a new guideline version without that product. Existing reviews and earlier guideline versions remain available. Built-in product codes are protected.
+
+In demo mode the confirmation can switch to the original uploader profile. A profile is shared by everyone using that role. In password mode the uploader must sign in, and guests can only see the supplied samples.
+
 ## Review the assignment
 
 | What to inspect | Where to find it |
