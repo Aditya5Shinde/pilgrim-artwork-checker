@@ -69,6 +69,10 @@ def replay(events):
                 versions[-1]["status"] = "Superseded"
                 versions[-1]["waiting"] = None
             versions.append({**event, "status": "In review", "waiting": STEPS[0], "decisions": []})
+        elif event["action"] in ("Deleted", "Restored"):
+            # Keep approvals and timing intact. A deleted ID remains reserved.
+            versions[-1].setdefault("changes", []).append(event)
+            versions[-1]["deleted"] = event["action"] == "Deleted"
         else:
             version = versions[-1]
             version["decisions"].append(event)
@@ -83,6 +87,8 @@ def replay(events):
 
 
 def check_revision(versions, base, code):
+    if versions and versions[-1].get("deleted"):
+        raise Conflict("Restore this upload before adding a version.")
     if len(versions) != base:
         raise Conflict("Another version has arrived. Refresh before uploading.")
     if versions and versions[-1]["report"]["code"] not in ("_unmatched", code):
@@ -105,7 +111,7 @@ def upload(db, key, actor, data, report, pack=None, base=0):
 
 def decide(db, key, pack, number, actor, action, comment):
     versions = replay(history(db, key)).get(pack, [])
-    if not versions or number != len(versions) or not versions[-1]["waiting"]:
+    if not versions or number != len(versions) or versions[-1].get("deleted") or not versions[-1]["waiting"]:
         raise Conflict("This version is closed or no longer current.")
     version = versions[-1]
     if USERS.get(actor) != version["waiting"]:
@@ -120,5 +126,19 @@ def decide(db, key, pack, number, actor, action, comment):
     now = time.time()
     event = dict(pack=pack, version=number, actor=actor, action=action, role=USERS[actor],
                  comment=comment.strip(), at=now, seconds=max(0, now-start))
+    append(db, key, event)
+    return event
+
+
+def change_visibility(db, key, pack, actor, action, version, decisions, changes):
+    versions = replay(history(db, key)).get(pack)
+    if not versions or not pack.startswith("P-") or versions[0]["actor"] != actor:
+        raise PermissionError("Only the original uploader can manage a test upload.")
+    last = versions[-1]
+    if (version != len(versions) or decisions != len(last["decisions"])
+            or changes != len(last.get("changes", []))
+            or action != ("Restored" if last.get("deleted") else "Deleted")):
+        raise Conflict("The upload changed. Refresh and try again.")
+    event = dict(pack=pack, version=version, actor=actor, action=action, at=time.time())
     append(db, key, event)
     return event

@@ -71,6 +71,18 @@ for who in wf.USERS:
     ws=demo.get('/api/workspace').json()
     assert ws['user']==who and len(ws['packs'])==12 and pack not in ws['packs'] and len(ws['guidelines'])==1
 assert demo.get(route+'image').status_code==404
+demo.post('/api/test-profile',json={'name':'designer'}).raise_for_status()
+uploaded=demo.post('/api/upload', data={'code':'P2'},files={'file':('test.png',sample)}).json()
+guest=TestClient(create_app(),base_url='https://testserver')
+assert uploaded['pack'] in guest.get('/api/workspace').json()['packs']
+visibility=f"/api/packs/{uploaded['pack']}/visibility"
+payload=dict(version=1,decisions=0,changes=0,action='Deleted')
+demo.post(visibility,json=payload).raise_for_status()
+assert uploaded['pack'] not in guest.get('/api/workspace').json()['packs']
+assert demo.get('/api/workspace').json()['deleted'][0]['name']
+demo.post(visibility,json=dict(payload,changes=1,action='Restored')).raise_for_status()
+assert guest.get(route+'image').content==sample
+print("PASS: shared guest queue and reversible upload deletion across PostgreSQL sessions")
 os.environ['DEMO_MODE']='0'
 private=TestClient(create_app(),base_url='https://testserver',headers={'x-review':'1'})
 private.cookies.update(demo.cookies)

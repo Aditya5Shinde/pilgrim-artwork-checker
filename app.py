@@ -49,6 +49,18 @@ class Decision(BaseModel):
     comment: str = Field(default="", max_length=1200)
 
 
+class VisibilityChange(BaseModel):
+    action: Literal["Deleted", "Restored"]
+    version: int = Field(ge=1)
+    decisions: int = Field(ge=0)
+    changes: int = Field(ge=0)
+
+
+class ProductRemoval(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    base: int = Field(ge=1)
+
+
 def private_file(path, value):
     if not path.exists():
         with path.open("x", encoding="utf8") as out:
@@ -152,11 +164,23 @@ def create_app(folder=None, *, test_profiles=False):
             raise HTTPException(401, "Sign in to continue.")
         return name
 
-    def visible(name):
+    def visible(name, deleted=None):
         with connect(write=False) as db:
             events = wf.history(db, key)
-        # Public visitors see only the mock files, never reviewer notes or uploads.
-        return wf.replay(events if name else [e for e in events if e["actor"] == "Sample import"])
+        # Shared demos are public. Private deployments keep guest access sample-only.
+        if not name and not test_profiles:
+            events = [e for e in events if e["actor"] == "Sample import"]
+        active = {}
+        for pack, versions in wf.replay(events).items():
+            last = versions[-1]
+            if not last.get("deleted"):
+                active[pack] = versions
+            elif deleted is not None and name == versions[0]["actor"]:
+                product = last["report"].get("product") or {}
+                deleted.append(dict(pack=pack, name=product.get("product_name", "Unmatched artwork"),
+                                    version=len(versions), decisions=len(last["decisions"]),
+                                    changes=len(last["changes"]), at=last["changes"][-1]["at"]))
+        return active
 
     def version(pack, number, name):
         versions = visible(name).get(pack, [])
@@ -203,7 +227,8 @@ def create_app(folder=None, *, test_profiles=False):
     @api.get("/api/workspace")
     def workspace(request: Request):
         name = identity(request)
-        packs = visible(name)
+        deleted = []
+        packs = visible(name, deleted)
         for versions in packs.values():
             for v in versions:
                 report = v["report"]
@@ -211,10 +236,31 @@ def create_app(folder=None, *, test_profiles=False):
                     report["ocr"] = transcript(readings[v["digest"]])
         with connect(write=False) as db:
             history = guides.history(db, key)
+        if not name and not test_profiles:
+            history = history[:1]
         return dict(user=name, users=wf.USERS, test_profiles=test_profiles,
                     gemini_enabled=reviewer is not None,
                     steps=wf.STEPS, products=PRODUCTS, packs=packs,
-                    guidelines=history if name else history[:1], standard=guides.BASE)
+                    guidelines=history, standard=guides.BASE, deleted=deleted,
+                    custom_owners=guides.custom_owners(history))
+
+    @api.post("/api/products/remove")
+    def remove_product(body: ProductRemoval, actor: str = Depends(require_user)):
+        with connect() as db:
+            try:
+                saved = guides.remove_product(db, key, actor, body.code, body.base)
+            except PermissionError as exc:
+                raise HTTPException(403, str(exc)) from exc
+            return {"version": saved["version"]}
+
+    @api.post("/api/packs/{pack}/visibility")
+    def visibility(pack: str, body: VisibilityChange, actor: str = Depends(require_user)):
+        with connect() as db:
+            try:
+                return wf.change_visibility(db, key, pack, actor, body.action, body.version,
+                                            body.decisions, body.changes)
+            except PermissionError as exc:
+                raise HTTPException(403, str(exc)) from exc
 
     @api.post("/api/guidelines/{operation}")
     def guidelines(operation: Literal["preview", "activate"], parent: int = Form(),

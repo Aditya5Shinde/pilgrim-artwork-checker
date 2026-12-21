@@ -89,7 +89,47 @@ class ReviewTests(unittest.TestCase):
         item = c.get("/api/workspace").json()["packs"][pack][0]
         self.assertEqual(item["status"], "Ready to print")
         c.post("/api/logout")
-        self.assertNotIn(pack, c.get("/api/workspace").json()["packs"])
+        # Demo visitors can see shared uploads before opening the upload dialog.
+        public = c.get("/api/workspace").json()
+        self.assertIsNone(public["user"])
+        self.assertIn(pack, public["packs"])
+        self.assertEqual(c.get(f"/api/packs/{pack}/1/image").content, art)
+        self.assertEqual(c.post(endpoint, json={"action": "Approved"}).status_code, 401)
+
+    def test_delete_and_restore_upload(self):
+        endpoint = "/api/packs/P-001/visibility"
+        payload = dict(action="Deleted", version=1, decisions=0, changes=0)
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 401)
+        self.login("designer")
+        self.assertEqual(self.client.post("/api/packs/A01/visibility", json=payload).status_code, 403)
+        self.upload(image="A02_R").raise_for_status()
+        self.decide("design", action="Rejected", comment="Fix MRP").raise_for_status()
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 403)
+        self.login("designer")
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 409)
+        self.upload(1).raise_for_status()
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 409)
+        payload["version"] = 2
+        self.client.post(endpoint, json=payload).raise_for_status()
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 409)
+        self.assertNotIn("P-001", self.packs())
+        self.assertEqual(self.client.get("/api/packs/P-001/1/report").status_code, 404)
+        self.assertEqual(self.client.get("/api/packs/P-001/2/image").status_code, 404)
+        self.assertEqual(self.upload(2).status_code, 404)
+        self.assertEqual(self.upload().json()["pack"], "P-002")
+        self.assertEqual(self.decide("design", 2).status_code, 409)
+        self.assertFalse(self.client.get("/api/workspace").json()["deleted"])
+        restore = dict(payload, action="Restored", changes=1)
+        self.assertEqual(self.client.post(endpoint, json=restore).status_code, 403)
+        self.login("designer")
+        self.assertEqual(self.client.get("/api/workspace").json()["deleted"][0]["pack"], "P-001")
+        self.client.post(endpoint, json=restore).raise_for_status()
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 409)
+        old, latest = self.packs()["P-001"]
+        self.assertEqual(old["decisions"][0]["comment"], "Fix MRP")
+        self.assertEqual(latest["waiting"], "Design lead")
+        self.assertEqual([e["action"] for e in latest["changes"]], ["Deleted", "Restored"])
+        self.decide("design", 2).raise_for_status()
 
     def test_limit_and_private_files(self):
         self.login("designer")

@@ -49,6 +49,33 @@ def select(versions, number):
     return versions[number - 1]
 
 
+def custom_owners(versions):
+    """Follow the active guideline's ancestry, including branches from older versions."""
+    remaining = set(versions[-1]["products"]) - PRODUCTS.keys()
+    owners = {}
+    current = versions[-1]
+    while remaining and current["parent"]:
+        for code in remaining.intersection(current["added"]):
+            owners[code] = current["actor"]
+            remaining.remove(code)
+        current = select(versions, current["parent"])
+    return owners
+
+
+def remove_product(db, key, actor, code, base):
+    versions = history(db, key)
+    if base != len(versions):
+        raise wf.Conflict("The catalog changed. Refresh and try again.")
+    if custom_owners(versions).get(code) != actor:
+        raise PermissionError("Only the uploader can delete a custom product.")
+    source = versions[-1]
+    products = source["products"].copy()
+    del products[code]
+    return save(db, key, dict(version=base + 1, parent=base, actor=actor,
+                             title=f"Removed {code}", products=products,
+                             checks=source["checks"], files=[], added=[], updated=[], removed=[code]))
+
+
 def excel_rows(content):
     import openpyxl
     with ZipFile(io.BytesIO(content)) as archive:

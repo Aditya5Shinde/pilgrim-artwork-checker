@@ -103,6 +103,31 @@ class GuidelineTests(unittest.TestCase):
         self.assertEqual(self.upload(2, "ABC", pack=rec["pack"], base=1).status_code, 201)
         self.assertEqual(self.upload(1, "P1", pack=rec["pack"], base=2).status_code, 409)
 
+    def test_delete_custom_product_preserves_existing_reviews(self):
+        files = {"master": ("new.csv", b"SKU,Name,Net Qty,MRP,Ingredients\nABC,Test,20ml,100,Aqua;Oil")}
+        self.activate(files)
+        self.activate({"rules": ("extra.md", b"Require: Sample")}, parent=2)
+        before = self.upload(3, "ABC").json()
+        workspace = lambda: self.client.get("/api/workspace").json()
+        self.assertEqual(workspace()["custom_owners"], {"ABC": "designer"})
+        endpoint = "/api/products/remove"
+        self.assertEqual(self.client.post(endpoint, json={"code":"P1","base":3}).status_code, 403)
+        self.assertEqual(self.client.post(endpoint, json={"code":"ABC","base":2}).status_code, 409)
+        body = {"code":"ABC","base":3}
+        self.client.post("/api/logout")
+        self.assertEqual(self.client.post(endpoint, json=body).status_code, 401)
+        passwords = json.loads((self.path / "reviewers.json").read_text())
+        for actor, status in (("design",403), ("designer",200)):
+            self.client.post("/api/login", json={"name":actor,"password":passwords[actor]}).raise_for_status()
+            self.assertEqual(self.client.post(endpoint, json=body).status_code, status)
+        state = workspace()
+        self.assertEqual(state["custom_owners"], {})
+        self.assertEqual(state["guidelines"][-1]["removed"], ["ABC"])
+        self.assertEqual(state["guidelines"][-1]["checks"], state["guidelines"][-2]["checks"])
+        self.assertIn("ABC", state["guidelines"][-2]["products"])
+        self.assertEqual(state["packs"][before["pack"]][0]["report"], before["report"])
+        self.assertEqual(self.upload(4, "ABC").status_code, 400)
+
     def test_combo_checklist_and_markdown(self):
         book = Workbook()
         book.active.append(["Action", "Text", "Notes"])
