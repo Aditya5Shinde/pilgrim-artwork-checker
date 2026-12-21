@@ -82,15 +82,19 @@ def replay(events):
     return packs
 
 
+def check_revision(versions, base, code):
+    if len(versions) != base:
+        raise Conflict("Another version has arrived. Refresh before uploading.")
+    if versions and versions[-1]["report"]["code"] not in ("_unmatched", code):
+        raise Conflict("A revision must use the same product.")
+
+
 def upload(db, key, actor, data, report, pack=None, base=0):
     packs = replay(history(db, key))
     if pack is None:
         pack = f"P-{1 + sum(k.startswith('P-') for k in packs):03}"
     versions = packs.get(pack, [])
-    if len(versions) != base:
-        raise Conflict("Another version has arrived. Refresh before uploading.")
-    if versions and versions[-1]["report"]["code"] not in ("_unmatched", report["code"]):
-        raise Conflict("A revision must use the same product.")
+    check_revision(versions, base, report["code"])
     digest = hashlib.sha256(data).hexdigest()
     db.execute("INSERT INTO images VALUES (?,?) ON CONFLICT(digest) DO NOTHING", (digest, data))
     event = dict(pack=pack, version=base + 1, actor=actor, action="Uploaded",

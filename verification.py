@@ -22,10 +22,11 @@ def verify(image, cached, code, guideline, semantic):
 
     comparisons = []
 
-    def compare(claim, allowed):
-        verdict = semantic(claim, allowed)
-        comparisons.append({"claim": claim, "verdict": verdict})
-        return verdict
+    def compare(candidates, allowed):
+        verdicts, source = semantic(candidates, allowed)
+        comparisons.extend({"claim": text, "verdict": verdicts.get(text, "REVIEW"), "source": source}
+                           for text in candidates)
+        return verdicts
 
     if product and proof:
         findings = proof_findings(lines, product, compare if semantic else None)

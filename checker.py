@@ -220,7 +220,7 @@ def check_declarations(lines, flag):
 def check_claims(lines, title_lines, product, semantic, flag):
     allowed = product["approved_claims"].split("; ")
     known = {norm(c) for c in allowed}
-    calls = 0
+    pending = []
     for line in lines:
         text = re.sub(r"^[^\w₹]+", "", line["text"])
         text = re.sub(r"(in)(\d+)(weeks?)\b", r"\1 \2 \3", text, flags=re.I)
@@ -235,13 +235,15 @@ def check_claims(lines, title_lines, product, semantic, flag):
         elif (line["panel"] == "Front" and title_lines and line["box"][1] > title_lines[-1]["box"][1]
               and not QTY.search(text) and norm(text) not in known
               and norm(text) != norm(product["variant"]) and len(text) > 3):
-            verdict = "REVIEW"
-            if semantic and calls < 3:
-                verdict = semantic(text, allowed)
-                calls += 1
-            if verdict != "EQUIVALENT":
-                kind = "UNAPPROVED_CLAIM" if verdict == "DIFFERENT" else "CLAIM_NEEDS_REVIEW"
-                flag(kind, "3.1", f"Check “{text}” against approved claims.", line)
+            pending.append((text, line))
+
+    candidates = list(dict.fromkeys(text for text, _ in pending))[:3]
+    results = semantic(candidates, allowed) if semantic and candidates and any(allowed) else {}
+    for text, line in pending:
+        verdict = results.get(text, "REVIEW")
+        if verdict != "EQUIVALENT":
+            kind = "UNAPPROVED_CLAIM" if verdict == "DIFFERENT" else "CLAIM_NEEDS_REVIEW"
+            flag(kind, "3.1", f"Check “{text}” against approved claims.", line)
 
 
 def report_csv(reports):
@@ -249,7 +251,7 @@ def report_csv(reports):
     writer = csv.writer(out)
     writer.writerow(["artwork", "error_type", "detail"])
     for name, report in reports:
-        prefix = f"Guidelines v{report['guideline_version']} | "
+        prefix = f"Guidelines v{report['guideline_version']} | " if "guideline_version" in report else ""
         for finding in report["findings"]:
             writer.writerow([name, finding["error_type"],
                              prefix + f"Rule {finding['rule']} | {finding['location']} | {finding['detail']}"])

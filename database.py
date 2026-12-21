@@ -32,7 +32,7 @@ def postgres_schema(db, schema):
 
 
 @contextmanager
-def transaction(target, *, write=True, initialize=False, demo=False):
+def transaction(target, *, write=True, initialize=False, demo=False, quota=False):
     # Only internal code chooses a Path or URL. Never accept one from a request.
     if isinstance(target, Path):
         db = sqlite3.connect(target, timeout=10)
@@ -54,13 +54,17 @@ def transaction(target, *, write=True, initialize=False, demo=False):
     # Disable prepared statements for Supabase's transaction pooler.
     with psycopg.connect(target, prepare_threshold=None, connect_timeout=10, **tls) as connection:
         # Fixed schema names. Password-free sessions cannot query the private review history.
-        schema = "pack_demo" if demo else "pack_review"
+        schema = "pack_limits" if quota else ("pack_demo" if demo else "pack_review")
         db = Postgres(connection)
         db.execute("SET LOCAL lock_timeout = '12s'")
         if write:
             # Serializes the complete read-check-append across all running instances.
-            db.execute("SELECT pg_advisory_xact_lock(?)", (357142111 if demo else 357142110,))
-        if initialize and not db.execute("SELECT to_regclass(?)", (f"{schema}.events",)).fetchone()[0]:
+            lock = 357142112 if quota else (357142111 if demo else 357142110)
+            db.execute("SELECT pg_advisory_xact_lock(?)", (lock,))
+        if quota and initialize:
+            db.execute("CREATE SCHEMA IF NOT EXISTS pack_limits")
+            db.execute("REVOKE ALL ON SCHEMA pack_limits FROM PUBLIC")
+        elif initialize and not db.execute("SELECT to_regclass(?)", (f"{schema}.events",)).fetchone()[0]:
             postgres_schema(db, schema)
         db.execute(f"SET LOCAL search_path TO {schema}, pg_catalog")
         yield db

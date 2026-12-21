@@ -21,7 +21,7 @@ import guidelines as guides
 from tuned_ocr import transcript
 from verification import verify
 from checker import PRODUCTS, decode, inspect_pack, report_csv
-from claims import assess, setting
+from claims import ClaimReviewer, setting
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -87,6 +87,7 @@ def create_app(folder=None, *, test_profiles=False):
     def connect(*, write=True, initialize=False):
         return wf.transaction(path, write=write, initialize=initialize, demo=hosted_demo)
 
+    reviewer = ClaimReviewer(path, key) if setting("GEMINI_API_KEY") else None
     cookie = "review_test" if test_profiles else "review"
     sessions = URLSafeTimedSerializer(key, salt="test-profiles" if test_profiles else "review-login")
     passwords = json.loads(credentials)
@@ -211,7 +212,7 @@ def create_app(folder=None, *, test_profiles=False):
         with connect(write=False) as db:
             history = guides.history(db, key)
         return dict(user=name, users=wf.USERS, test_profiles=test_profiles,
-                    gemini_enabled=bool(setting("GEMINI_API_KEY")),
+                    gemini_enabled=reviewer is not None,
                     steps=wf.STEPS, products=PRODUCTS, packs=packs,
                     guidelines=history if name else history[:1], standard=guides.BASE)
 
@@ -278,13 +279,17 @@ def create_app(folder=None, *, test_profiles=False):
             raise HTTPException(400, str(exc)) from exc
         if code != "_unmatched" and code not in guide["products"]:
             raise HTTPException(400, "Choose a product in this guideline version.")
-        if pack and pack not in visible(actor):
+        # Reject stale revisions before spending OCR time or a Gemini request.
+        # wf.upload checks again in the write transaction to handle racing uploads.
+        versions = visible(actor).get(pack) if pack else []
+        if versions is None:
             raise HTTPException(404, "Unknown artwork.")
+        wf.check_revision(versions, base, code)
         data = read_upload(file)
         try:
             image = decode(data)
             rows = readings.get(hashlib.sha256(data).hexdigest())
-            result = verify(image, rows, code, guide, assess if setting("GEMINI_API_KEY") else None)
+            result = verify(image, rows, code, guide, reviewer)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         with connect() as db:

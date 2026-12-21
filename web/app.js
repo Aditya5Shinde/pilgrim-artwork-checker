@@ -162,8 +162,10 @@ function checks(item) {
   const list=s=>s.split("; ").map(x=>"<li>"+esc(x)+"</li>").join("");
   const comparisons=item.report.claim_checks||[];
   const labels={EQUIVALENT:"Equivalent to approved wording",DIFFERENT:"Different from approved wording",REVIEW:"Needs manual review"};
-  const review=comparisons.length ? `<details class="claim-checks"><summary>Gemini claim checks (${comparisons.length})</summary>
-    ${comparisons.map(c=>`<p>“${esc(c.claim)}”<br><b>${labels[c.verdict]||labels.REVIEW}</b></p>`).join("")}</details>` : "";
+  const sources={cache:"Saved comparison",limit:"Usage limit reached",busy:"Comparison in progress",
+    cooldown:"Gemini temporarily paused",unavailable:"Gemini unavailable",oversize:"Text exceeds the request limit",live:"Gemini"};
+  const review=comparisons.length ? `<details class="claim-checks"><summary>Claim checks (${comparisons.length})</summary>
+    ${comparisons.map(c=>`<p>“${esc(c.claim)}”<br><b>${labels[c.verdict]||labels.REVIEW}</b> · ${sources[c.source]||"Gemini"}</p>`).join("")}</details>` : "";
   const header='<div class="guide-label">'+esc(guideName(item))+'</div>'+review;
   if(!p)return header+rejection+results;
   return header+rejection+results+`<section class="master"><h3>Product master</h3>

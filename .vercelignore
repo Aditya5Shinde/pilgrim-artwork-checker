@@ -9,3 +9,8 @@ output/
 uploads/
 *.db*
 README.md
+
+tests/
+BUILD_LOG.md
+DEPLOY.md
+batch.py

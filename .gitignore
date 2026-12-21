@@ -11,6 +11,7 @@ local/
 uploads/
 .vercel/
 
-/output/
+/output/*
+!/output/check_results.csv
 /ocr_lab/
 *.key
